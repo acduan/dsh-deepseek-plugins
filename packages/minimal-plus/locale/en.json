@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Minimal+",
+    "description": "A separate preset that extends the built-in Minimal mode: persistent shell and read_image stay, plus standard on-demand skills (such as /grill-me), /plan review and Computer Use. The skill catalog lists names and summaries only; a full SKILL.md loads when invoked or when the task matches. Select Minimal+ for a new task; Computer Use follows the host's auto computer use switch and authorizations."
+  }
+}

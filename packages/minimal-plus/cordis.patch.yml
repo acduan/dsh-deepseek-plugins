@@ -1,0 +1,130 @@
+# 极简+（minimal-plus）：独立于内置「极简模式」（preset-minimal）的增强预设。
+#
+# 保留内置极简模式的核心：极简人设、持久 Shell（Windows 用 pwsh）、read_image、
+# 自动压缩与 /compact。新增三项能力：
+#   - 标准按需技能：skill-filesystem + tool-skill（如 /grill-me），
+#   - 计划模式：/plan、exit_plan_mode 与评审（plan-mode），
+#   - 提问工具：ask_user_question（/grill-me 与需求澄清需要）。
+# Computer Use 由宿主 `ui-cua`/cua-windows 提供方挂载；本预设不是 `ptc`，
+# 因此该提供方会为本预设的 Agent 自动注册 `cua_run_code`（程序式 CUA）。
+# `index.js` 另外把宿主的 computer-use 规则注册为本预设作用域的按需技能。
+- insert:
+    - id: preset-minimal-plus
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: minimal-plus
+        name: 极简+
+        description: >-
+          内置极简模式的增强版：保留持久 Shell 与 read_image，增加标准按需技能
+          （/grill-me 等）、/plan 计划评审与 Computer Use。
+        order: 6
+        plugins:
+          # 与内置 minimal 相同的人设文本，但不使用 complete: true ——
+          # complete 会独占系统提示词，连 /plan 的 plan:policy 与 CUA 的操作指引
+          # 都会一起被压掉。这里保留工具与条件指引，只关闭可选运行时上下文。
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: You are a helpful software engineer assistant.
+              includeRuntimeContext: false
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              read: false
+              readImage: true
+              write: false
+              edit: false
+          # 标准技能发现：默认根（项目 .dsh/skills、.agents/skills 与
+          # ~/.dsh/skills、~/.agents/skills）+ 随 DSH 安装的 dsh-doc 技能。
+          # 会话目录只列出名称与摘要；完整 SKILL.md 在用户输入 /name 或模型
+          # 调用 skill 工具时才加载。
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              customSkillDirs:
+                - !!js "process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(ctx.get('profileContext').installAnchor).resolve('@deepseek-ai/dsh-agent-preset/package.json')) + '/skills'"
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          # 本包自身：把宿主 CUA 包里的 computer-use 规则注册为本预设作用域的
+          # 按需技能（不会出现在其他预设的技能目录中）。
+          - id: minimal-plus-skills
+            name: '@local/dsh-minimal-plus'
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: planning
+            name: cordis:group
+            group: true
+            isolate:
+              planMode: true
+            config:
+              - id: plan-mode
+                name: '@deepseek-ai/dsh-plan-mode'
+                config:
+                  section: |
+                    You are in plan mode. Stay in plan mode until the user approves your plan through exit_plan_mode or switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
+
+                    Explore first. Use non-mutating reads, searches, static analysis, and checks to ground the plan in the actual repository. Do not edit or write files, change configuration, run formatters or code generation that rewrites tracked files, commit, or otherwise carry out the plan. Prefer existing functions and patterns over new machinery.
+
+                    The tool catalog stays the same across modes for request-cache stability. These plan-mode rules override any later tool description or guidance that suggests using mutation tools; those tools remain listed to keep the tool catalog unchanged. Do not use todo_write to track this planning phase: it tracks implementation after an approved plan, while the plan itself belongs in exit_plan_mode.
+
+                    Resolve discoverable facts by inspection. Use ask_user_question only for user-owned choices or material ambiguity that inspection cannot answer. Do not ask the user where code lives or how current behavior works when you can find out.
+
+                    Make the plan decision-complete: state the goal and success criteria; group implementation changes by subsystem; identify public API, schema, and data-flow changes; cover edge cases, failure modes, tests, acceptance criteria, and explicit assumptions. Keep it concise enough to review but detailed enough that another engineer can implement it without making design decisions.
+
+                    When ready, call exit_plan_mode with the complete plan markdown, starting with a # title. Make exit_plan_mode the only and final tool call in that assistant response: it presents the plan for approval, and implementation begins only in a later step after approval. Do not paste the final plan as a plain reply or ask "should I proceed?" through prose or ask_user_question. If review rejects it, incorporate the feedback and present again. If the review channel is unavailable or aborted, stay in plan mode and ask the user to switch modes manually; do not proceed with implementation.
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+          # 与内置 minimal 相同的持久 Shell 组；不在这里加 tool-bash/tool-pwsh。
+          - id: persistent-shell
+            name: cordis:group
+            group: true
+            isolate:
+              terminals: true
+            config:
+              - id: pty
+                name: '@deepseek-ai/dsh-terminal'
+              - id: terminal-bash
+                name: '@deepseek-ai/dsh-terminal-bash'
+                disabled: !!js process.platform === 'win32'
+                config:
+                  timeoutMs: 300000
+              - id: persistent-bash
+                name: '@deepseek-ai/dsh-tool-bash-persistent'
+                disabled: !!js process.platform === 'win32'
+                config:
+                  timeoutMs: 300000
+                  description: |-
+                    Run commands in a bash shell
+                    * When invoking this tool, the contents of the "command" parameter does NOT need to be XML-escaped.
+                    * Network access depends on the task environment. Prefer configured mirrors/proxies when they are available.
+                    * State is persistent across command calls and discussions with the user.
+                    * To inspect a particular line range of a file, e.g. lines 10-25, try 'sed -n 10,25p /path/to/the/file'.
+                    * Please avoid commands that may produce a very large amount of output.
+                    * Please run long lived commands in the background, e.g. 'sleep 10 &' or start a server in the background.
+              - id: terminal-pwsh
+                name: '@deepseek-ai/dsh-terminal-bash'
+                disabled: !!js process.platform !== 'win32'
+                config:
+                  shellDialect: pwsh
+                  timeoutMs: 300000
+              - id: persistent-pwsh
+                name: '@deepseek-ai/dsh-tool-pwsh-persistent'
+                disabled: !!js process.platform !== 'win32'
+                config:
+                  timeoutMs: 300000
+                  description: |-
+                    Run commands in a PowerShell shell
+                    * When invoking this tool, the contents of the "command" parameter does NOT need to be XML-escaped.
+                    * You don't have access to the internet via this tool.
+                    * State is persistent across command calls and discussions with the user.
+                    * Use native Windows paths (C:\...) and $env:NAME variables; this is PowerShell, not bash.
+                    * Please avoid commands that may produce a very large amount of output.
+                    * Please run long lived commands in the background, e.g. 'Start-Job' or start a server with Start-Process.

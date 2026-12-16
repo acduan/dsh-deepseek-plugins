@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "极简+",
+    "description": "独立于内置「极简模式」的增强预设：保留持久 Shell 与 read_image，增加标准按需技能（如 /grill-me）、/plan 计划评审与 Computer Use。技能目录只列名称与摘要，完整 SKILL.md 仅在显式调用或任务匹配时加载。启用后在新建任务选择「极简+」；Computer Use 沿用宿主的自动电脑操作开关与授权。"
+  }
+}
