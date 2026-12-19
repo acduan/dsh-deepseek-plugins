@@ -91,6 +91,8 @@ window.__ModuleLoader__.load({
       'border-radius:6px;cursor:pointer;white-space:nowrap;border-inline:3px solid transparent}',
       '.rsx-row:hover{background:var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2))}',
       '.rsx-row.rsx-current{background:var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2))}',
+      '.rsx-drag-preview{position:fixed;top:0;z-index:1000;pointer-events:none;background:var(--dsw-specific-sidebar-fill)}',
+      '.rsx-drag-preview>*{box-sizing:border-box;margin:0;width:100%;height:100%}',
       '.rsx-status{width:16px;flex:none;display:inline-flex;align-items:center;justify-content:center}',
       '.rsx-sdot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--dsw-alias-state-idle-primary)}',
       '.rsx-sdot.rsx-warning{background:var(--dsw-alias-state-warn-primary)}',
@@ -221,6 +223,59 @@ window.__ModuleLoader__.load({
         get: () => value,
         set: (next) => { value = next; for (const listener of listeners) listener(); },
         subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
+      };
+    }
+
+    /** Native drag data type a Session row sets to its Session id (DSH 0.3+). */
+    const SESSION_DRAG_TYPE = 'application/x-dsh-session';
+
+    /**
+     * Own an offscreen copy of a row for the browser's native drag image.
+     * Keeps the dragged row's dimensions, font and sidebar fill while it flies
+     * over the conversation area, matching the host workspace rows.
+     */
+    function createRowDragPreview() {
+      let image = null;
+      const clear = () => {
+        if (image != null && image.parentNode) image.parentNode.removeChild(image);
+        image = null;
+      };
+      return {
+        clear,
+        start(event, row) {
+          clear();
+          const dt = event.dataTransfer;
+          if (!row || dt == null || typeof dt.setDragImage !== 'function') return;
+          const rect = row.getBoundingClientRect();
+          const style = window.getComputedStyle(row);
+          const copy = row.cloneNode(true);
+          copy.removeAttribute('data-rs-id');
+          copy.removeAttribute('draggable');
+          copy.removeAttribute('role');
+          copy.removeAttribute('tabindex');
+          copy.removeAttribute('aria-label');
+          copy.removeAttribute('aria-selected');
+          copy.style.color = style.color;
+          for (const control of copy.querySelectorAll('button, a[href], input, select, textarea, [tabindex], [contenteditable]')) {
+            control.tabIndex = -1;
+          }
+          const preview = row.ownerDocument.createElement('div');
+          preview.className = 'rsx-drag-preview';
+          preview.inert = true;
+          preview.setAttribute('aria-hidden', 'true');
+          preview.style.left = (-rect.width) + 'px';
+          preview.style.width = rect.width + 'px';
+          preview.style.height = rect.height + 'px';
+          preview.style.font = style.font;
+          preview.appendChild(copy);
+          row.ownerDocument.body.appendChild(preview);
+          image = preview;
+          try {
+            dt.setDragImage(preview, event.clientX - rect.left, event.clientY - rect.top);
+          } catch (_e) {
+            clear();
+          }
+        },
       };
     }
 
@@ -389,7 +444,11 @@ window.__ModuleLoader__.load({
       const [renameDraft, setRenameDraft] = React.useState('');
       const [renameBusy, setRenameBusy] = React.useState(false);
       const [renameError, setRenameError] = React.useState('');
+      const [draggingId, setDraggingId] = React.useState(null);
       const listRef = React.useRef(null);
+      const dragPreview = React.useMemo(() => createRowDragPreview(), []);
+
+      React.useEffect(() => () => dragPreview.clear(), [dragPreview]);
 
       React.useEffect(() => {
         if (!renameStore) return undefined;
@@ -583,7 +642,24 @@ window.__ModuleLoader__.load({
                   role: 'treeitem',
                   'aria-selected': row.current ? true : false,
                   tabIndex: 0,
+                  draggable: true,
                   'aria-label': t('aria.open', { title: row.title }),
+                  onDragStart: (e) => {
+                    const dt = e.dataTransfer;
+                    if (dt == null) return;
+                    // Same native payload as the host workspace Session rows:
+                    // DSH's reference plugin turns a drop on a composer into a
+                    // native session-reference chip in that composer's draft.
+                    dt.effectAllowed = 'copy';
+                    dt.setData(SESSION_DRAG_TYPE, row.id);
+                    setTip(null);
+                    setDraggingId(row.id);
+                    dragPreview.start(e, e.currentTarget);
+                  },
+                  onDragEnd: () => {
+                    dragPreview.clear();
+                    setDraggingId(null);
+                  },
                   onClick: () => {
                     if (typeof openSession === 'function') openSession(row.id);
                     revealInWorkspace(row.id, row.workspaceId);
@@ -615,6 +691,7 @@ window.__ModuleLoader__.load({
                     content: h(HoverContent, { row, tw }),
                     openDelayMs: 800,
                     grouped: true,
+                    disabled: draggingId === row.id,
                     copyText: row.title,
                     copyLabel: tw('copy'),
                     copiedLabel: tw('hover.copied'),
@@ -624,6 +701,7 @@ window.__ModuleLoader__.load({
                   ...baseProps,
                   key: row.id,
                   onMouseEnter: (e) => {
+                    if (draggingId != null) return;
                     const r = e.currentTarget.getBoundingClientRect();
                     setTip({ row, top: r.top, left: r.left });
                   },

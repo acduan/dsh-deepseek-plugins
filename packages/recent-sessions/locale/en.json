@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Recent sessions",
-    "description": "Shows a collapsible, scrollable list of recent conversations at the top of the left sidebar."
+    "description": "Shows a collapsible, scrollable list of recent conversations at the top of the left sidebar, and lets you drag a session into a composer as a reference."
   }
 }
