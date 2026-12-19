@@ -1,6 +1,7 @@
 {
   "meta": {
-    "title": "极简+",
-    "description": "独立于内置「极简模式」的增强预设：保留持久 Shell 与 read_image，增加标准按需技能（如 /grill-me）、/plan 计划评审与 Computer Use。技能目录只列名称与摘要，完整 SKILL.md 仅在显式调用或任务匹配时加载。启用后在新建任务选择「极简+」；Computer Use 沿用宿主的自动电脑操作开关与授权。"
+    "title": "极简+ · 专注守卫",
+    "description": "独立于内置「极简模式」的增强预设：保留极简人设、持久 Shell 与 read_image，加入五条执行纪律、项目 AGENTS.md 自动加载，以及工具层硬守卫（越界写入拦截、验证命令每会话次数上限）。内置 DSH 原生 /init 命令，扫描项目生成面向 DSH 的 AGENTS.md 骨架，不依赖 Codex CLI。新建会话选择「极简+ · 专注守卫」。",
+    "detail": "docs/DETAIL.md"
   }
 }

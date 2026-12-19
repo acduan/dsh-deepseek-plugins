@@ -1,5 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none" role="img" aria-label="Minimal+">
-  <path d="M7 9.5 15.5 18 7 26.5" stroke="#3B82F6" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M18.5 26.5h10.5" stroke="#94A3B8" stroke-width="3" stroke-linecap="round"/>
-  <path d="M25.5 6.5l1.35 3.65L30.5 11.5l-3.65 1.35L25.5 16.5l-1.35-3.65L20.5 11.5l3.65-1.35z" fill="#F59E0B"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none" role="img" aria-label="Minimal+ Focus Guard">
+  <path d="M18 3.5 30 8v9.5c0 7.4-4.9 12.6-12 15-7.1-2.4-12-7.6-12-15V8l12-4.5Z" stroke="#3B82F6" stroke-width="2.6" stroke-linejoin="round"/>
+  <path d="M18 12v12M12 18h12" stroke="#F59E0B" stroke-width="3" stroke-linecap="round"/>
 </svg>

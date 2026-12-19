@@ -1,6 +1,7 @@
 {
   "meta": {
-    "title": "Minimal+",
-    "description": "A separate preset that extends the built-in Minimal mode: persistent shell and read_image stay, plus standard on-demand skills (such as /grill-me), /plan review and Computer Use. The skill catalog lists names and summaries only; a full SKILL.md loads when invoked or when the task matches. Select Minimal+ for a new task; Computer Use follows the host's auto computer use switch and authorizations."
+    "title": "Minimal+ Focus Guard",
+    "description": "An enhanced preset separate from the built-in Minimal mode: the minimal persona, persistent shell and read_image stay, plus five execution rules, automatic project AGENTS.md loading, and tool-level guards that deny out-of-scope writes and cap verification commands per session. Includes a DSH-native /init command that scans the project and writes a DSH-oriented AGENTS.md skeleton without Codex CLI. Select Minimal+ Focus Guard for a new session.",
+    "detail": "docs/DETAIL.md"
   }
 }

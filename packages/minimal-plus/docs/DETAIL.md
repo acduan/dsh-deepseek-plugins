@@ -1,0 +1,48 @@
+# 极简+ · 专注守卫
+
+独立于内置「极简模式」的预设（id `minimal-plus`）。动手方式仍是持久 Shell + `read_image`；新增的是三层执行纪律，而不是更多工具。
+
+## 三层结构
+
+1. **人设层（软）**：极简人设 + 五条执行约束——先想清再动手、一次必要验证即交付、只做被要求的改动、不越界读取、结尾只说结果。写进 persona 前缀，模型主动遵守。
+2. **项目层（软）**：`agent-instructions` 从项目根到当前目录自动加载 `AGENTS.md` / `CLAUDE.md` / `AGENTS.local.md` / `CLAUDE.local.md`。本包 `docs/AGENTS.md` 是一份可直接复制到项目根的模板。
+3. **硬约束层**：`focus-guard` 监听 `tools/pre-execute`，在执行前做两项决策：
+   - **改动范围**：写工具的目标路径，或 Shell 命令中带写入意图的路径，必须落在会话工作区（或 `allowPaths`）内，且不得命中 `protectedPaths`（默认 `.git`、`.env`）。
+   - **验证次数**：测试/构建/检查类命令按会话计数，默认最多 2 次；超出后拒绝调用，并要求直接交付当前结果。
+
+## 守卫边界
+
+- 只管「写」和「验证次数」，**不管读取**。工作区外读取不受本插件限制。
+- Shell 写入识别基于 PowerShell / bash 常见写命令与重定向的正则；无法静态解析的写法（例如变量拼接路径、脚本内部写入）不会命中，属于有意 fail-open，避免误伤。
+- 插件内部异常时放行并记录日志，守卫 bug 不会卡死任务。
+- 验证计数只在当前进程内按会话隔离，不持久化；重启 DSH 后清零。
+
+## DSH 原生 `/init`
+
+`/init [目录] [--force]` 扫描会话工作区并生成 `AGENTS.md` 骨架，**不调用 Codex CLI**。
+
+- 通过 `ctx.fs` 只读扫描顶层目录、`package.json` 的 scripts、README 首句，据此推断技术栈、安装/验证命令和目录清单；
+- 生成内容包含「DSH 使用约定」段：推荐预设、技能按需加载、常用 DSH 命令、权限预设，以及**关键禁区必须同步到 focus-guard 的 protectedPaths**；
+- 默认不覆盖已有 `AGENTS.md`，确认覆盖用 `/init --force`；
+- 拒绝在工作区外生成；扫描限制在顶层 300 个条目、单文件 64 KiB 以内；
+- 生成的是骨架，不是决策：所有「待补充」项、禁区和完成标准仍需人工审核。
+
+## 配置
+
+在 `cordis.patch.yml` 的 `focus-guard` 行里修改：
+
+| 字段 | 默认 | 含义 |
+| --- | --- | --- |
+| `logOnly` | `false` | 只记日志不拦截；升级后建议先开 `true` 观察 `[focus-guard]` 日志 |
+| `maxVerifyRuns` | `2` | 每会话验证类命令放行次数 |
+| `allowPaths` | `[]` | 额外允许写入的路径（相对工作区或绝对路径） |
+| `protectedPaths` | `['.git', '.env']` | 永不许写入的路径 |
+| `workspace` | 会话工作目录 | 兜底根目录；优先取会话工作目录，其次工具 host 的 cwd |
+| `guardShellWrites` | `true` | 是否检查 Shell 命令中的越界写入 |
+| `verifyPatterns` | 内置清单 | 覆盖验证命令识别正则 |
+
+## 安装与切换
+
+在插件页添加本地目录，或用 `plugin_manager install_bundle` 安装 `E:\ai_workspace\dsh-plugins\packages\minimal-plus`。新建会话在模式选择器选择「极简+ · 专注守卫」；已有会话保留创建时的预设。
+
+本地安装是链接到源码目录，请勿移动或删除 `E:\ai_workspace\dsh-plugins`。

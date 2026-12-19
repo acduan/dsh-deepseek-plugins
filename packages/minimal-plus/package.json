@@ -1,19 +1,22 @@
 {
   "name": "@local/dsh-minimal-plus",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "Minimal-plus preset for DSH: the minimal persistent shell and read_image, plus standard on-demand skills, /plan and Computer Use.",
+  "description": "极简+ · 专注守卫：极简人设 + 持久 Shell + 执行纪律 + 工具层范围/验证守卫",
   "license": "MIT",
   "exports": {
     ".": "./index.js",
+    "./init": "./init.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "files": [
     "index.js",
+    "init.js",
     "cordis.patch.yml",
     "locale/*.json",
+    "docs",
     "icon.svg",
     "README.md"
   ],
@@ -21,7 +24,7 @@
     "test": "node --test"
   },
   "engines": {
-    "dsh": "^0.3.0-rc.2"
+    "dsh": "^0.3.0-rc.4"
   },
   "dsh": {
     "bundle": {

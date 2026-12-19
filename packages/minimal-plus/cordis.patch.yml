@@ -1,31 +1,37 @@
-# 极简+（minimal-plus）：独立于内置「极简模式」（preset-minimal）的增强预设。
+# 极简+ · 专注守卫（minimal-plus）
 #
-# 保留内置极简模式的核心：极简人设、持久 Shell（Windows 用 pwsh）、read_image、
-# 自动压缩与 /compact。新增三项能力：
-#   - 标准按需技能：skill-filesystem + tool-skill（如 /grill-me），
-#   - 计划模式：/plan、exit_plan_mode 与评审（plan-mode），
-#   - 提问工具：ask_user_question（/grill-me 与需求澄清需要）。
-# Computer Use 由宿主 `ui-cua`/cua-windows 提供方挂载；本预设不是 `ptc`，
-# 因此该提供方会为本预设的 Agent 自动注册 `cua_run_code`（程序式 CUA）。
-# `index.js` 另外把宿主的 computer-use 规则注册为本预设作用域的按需技能。
+# 独立于内置「极简模式」的增强预设。三层结构：
+#   1. 人设层：极简人设 + 5 条全局执行约束（软约束，模型主动遵守）
+#   2. 项目层：agent-instructions 自动加载项目 AGENTS.md；docs/AGENTS.md 是模板
+#   3. 硬约束层：focus-guard 在 tools/pre-execute 上做改动范围守卫 + 验证次数上限
+#
+# 另含 DSH 原生 `/init` 命令：扫描项目生成面向 DSH 使用的 AGENTS.md 骨架。
+#
+# 动手方式仍与内置极简一致：持久 Shell + read_image；不加 read/write/edit、
+# 文件搜索、Web、任务、待办、子代理、plan、Computer Use 等工具。
 - insert:
     - id: preset-minimal-plus
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: minimal-plus
-        name: 极简+
+        name: 极简+ · 专注守卫
         description: >-
-          内置极简模式的增强版：保留持久 Shell 与 read_image，增加标准按需技能
-          （/grill-me 等）、/plan 计划评审与 Computer Use。
+          极简人设 + 持久 Shell + read_image；加入执行纪律人设、项目 AGENTS.md 加载，
+          以及工具层硬守卫：越界写入拦截、验证命令每会话次数上限。
         order: 6
         plugins:
-          # 与内置 minimal 相同的人设文本，但不使用 complete: true ——
-          # complete 会独占系统提示词，连 /plan 的 plan:policy 与 CUA 的操作指引
-          # 都会一起被压掉。这里保留工具与条件指引，只关闭可选运行时上下文。
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
-              prefix: You are a helpful software engineer assistant.
+              prefix: |-
+                You are a helpful software engineer assistant.
+
+                执行纪律（必须主动遵守；工具层另有硬守卫）：
+                1. 先想清完整方案再动手，一次性交付成型结果；不输出思考过程，不分多轮提交半成品。仅当缺失信息会改变结果方向时一次问清，其余按合理默认直接做。
+                2. 做一次必要验证（跑通仓库真实存在的验证命令或核心路径）即交付；失败只做最小修复，不推倒重来，不反复测试。
+                3. 只做被要求的改动：不顺手重构，不加未要求的功能、依赖或文档，匹配现有代码风格。
+                4. 不浏览、搜索、枚举当前工作目录及会话明确指定路径之外的目录或文件；确需访问先说明理由征得同意。
+                5. 完成后一两句话说明结果与改动点，不复述过程。
               includeRuntimeContext: false
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
@@ -34,44 +40,31 @@
               readImage: true
               write: false
               edit: false
-          # 标准技能发现：默认根（项目 .dsh/skills、.agents/skills 与
-          # ~/.dsh/skills、~/.agents/skills）+ 随 DSH 安装的 dsh-doc 技能。
-          # 会话目录只列出名称与摘要；完整 SKILL.md 在用户输入 /name 或模型
-          # 调用 skill 工具时才加载。
-          - id: skill-filesystem
-            name: '@deepseek-ai/dsh-skill-filesystem'
+          # 项目层：从项目根到当前目录自动加载 AGENTS.md / CLAUDE.md 等指令文件。
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
             config:
-              customSkillDirs:
-                - !!js "process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(ctx.get('profileContext').installAnchor).resolve('@deepseek-ai/dsh-agent-preset/package.json')) + '/skills'"
-          - id: tool-skill
-            name: '@deepseek-ai/dsh-tool-skill'
-          # 本包自身：把宿主 CUA 包里的 computer-use 规则注册为本预设作用域的
-          # 按需技能（不会出现在其他预设的技能目录中）。
-          - id: minimal-plus-skills
+              maxBytes: 65536
+          # 硬约束层：见 index.js。事件签名按 DSH 0.3.0-rc.4：
+          # tools/pre-execute(exec, next) => Promise<PreToolDecision>
+          - id: focus-guard
             name: '@local/dsh-minimal-plus'
-          - id: tool-ask-user
-            name: '@deepseek-ai/dsh-tool-ask-user'
-          - id: planning
-            name: cordis:group
-            group: true
-            isolate:
-              planMode: true
             config:
-              - id: plan-mode
-                name: '@deepseek-ai/dsh-plan-mode'
-                config:
-                  section: |
-                    You are in plan mode. Stay in plan mode until the user approves your plan through exit_plan_mode or switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
-
-                    Explore first. Use non-mutating reads, searches, static analysis, and checks to ground the plan in the actual repository. Do not edit or write files, change configuration, run formatters or code generation that rewrites tracked files, commit, or otherwise carry out the plan. Prefer existing functions and patterns over new machinery.
-
-                    The tool catalog stays the same across modes for request-cache stability. These plan-mode rules override any later tool description or guidance that suggests using mutation tools; those tools remain listed to keep the tool catalog unchanged. Do not use todo_write to track this planning phase: it tracks implementation after an approved plan, while the plan itself belongs in exit_plan_mode.
-
-                    Resolve discoverable facts by inspection. Use ask_user_question only for user-owned choices or material ambiguity that inspection cannot answer. Do not ask the user where code lives or how current behavior works when you can find out.
-
-                    Make the plan decision-complete: state the goal and success criteria; group implementation changes by subsystem; identify public API, schema, and data-flow changes; cover edge cases, failure modes, tests, acceptance criteria, and explicit assumptions. Keep it concise enough to review but detailed enough that another engineer can implement it without making design decisions.
-
-                    When ready, call exit_plan_mode with the complete plan markdown, starting with a # title. Make exit_plan_mode the only and final tool call in that assistant response: it presents the plan for approval, and implementation begins only in a later step after approval. Do not paste the final plan as a plain reply or ask "should I proceed?" through prose or ask_user_question. If review rejects it, incorporate the feedback and present again. If the review channel is unavailable or aborted, stay in plan mode and ask the user to switch modes manually; do not proceed with implementation.
+              # 首次升级或换机器可临时改 true，看控制台 [focus-guard] 日志后再改回。
+              logOnly: false
+              # 每会话验证类命令放行次数，超出直接拒绝并要求交付。
+              maxVerifyRuns: 2
+              # 额外允许写入的路径（相对工作区或绝对路径）。
+              allowPaths: []
+              # 永不许写入的路径。
+              protectedPaths:
+                - .git
+                - .env
+              # 是否检查 Shell 命令里的越界写入（极简模式只有 Shell 能写文件）。
+              guardShellWrites: true
+          # DSH 原生 /init：生成 AGENTS.md 骨架，不依赖 Codex CLI。
+          - id: command-init
+            name: '@local/dsh-minimal-plus/init'
           - id: compaction
             name: cordis:group
             group: true

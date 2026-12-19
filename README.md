@@ -9,7 +9,7 @@ packages/
   cross-review/          交叉复核模式：预设 + 复核工具 + 模型设置页（单一插件）
   dsh-bloom-color/       主题色（仅配色）：默认（DSH） + Bloom 15 套 + dsh-theme-palette 4 套 + 调色板切换器
   codex-theme/           Codex 外观：29 套 Codex 预设 + 三基色 + 对比度 + 字体（派生算法生成全部语义 token）
-  minimal-plus/          极简+：独立于内置「极简模式」的增强预设（持久 Shell + read_image + 按需技能 + /plan + Computer Use）
+  minimal-plus/          极简+ · 专注守卫：极简预设 + 执行纪律 + AGENTS.md + /init + 工具层范围/验证守卫
 ```
 
 ## 插件
@@ -70,12 +70,13 @@ packages/
 
 ### 6) minimal-plus — `@local/dsh-minimal-plus`
 
-**极简+** 预设：内置「极简模式」保持原样，本包新增一个独立预设 `minimal-plus`。
+**极简+ · 专注守卫** 预设：内置「极简模式」保持原样，本包新增一个独立预设 `minimal-plus`，把「加工具」改为「加纪律」。
 
 - 保留内置极简模式的核心：同一句极简人设、持久 Shell（Windows 为 pwsh）、`read_image`、自动压缩与 `/compact`；
-- 新增**标准按需技能**：`skill` 工具 + `/name` 调用（如 `/grill-me`）。会话提示只发布名称 + 摘要目录，完整 `SKILL.md` 在显式调用或任务匹配时才加载；技能根沿用 `~/.dsh/skills`、项目 `.dsh/skills` 等标准位置，无需复制到本仓库；
-- 新增 **`/plan` 计划模式**：先探索、提交计划并经 `exit_plan_mode` 评审后才执行，`/plan off` 退出；
-- 新增 **`ask_user_question`** 与 **Computer Use**（`cua_run_code`，由宿主 `ui-cua` / `cua-windows` 提供；`computer-use` 规则作为按需技能注册）；
+- **人设层**：极简人设 + 五条执行约束（先想清再动手、一次验证即交付、只做被要求的改动、不越界读取、结尾只说结果）；
+- **项目层**：`agent-instructions` 自动加载项目 `AGENTS.md`，`docs/AGENTS.md` 是可复制的模板；
+- **硬守卫层**：`focus-guard` 监听 `tools/pre-execute`，按 DSH 0.3.0-rc.4 真实事件签名做改动范围拦截 + 验证命令每会话次数上限；
+- 内置 DSH 原生 `/init`：扫描项目生成面向 DSH 使用的 `AGENTS.md` 骨架，不依赖 Codex CLI；
 - 不加入标准模式的 `read` / `write` / `edit` / `apply_patch`、文件搜索、Web、任务、待办、子代理等工具。
 
 细节见 [packages/minimal-plus/README.md](packages/minimal-plus/README.md)。
