@@ -1,207 +1,118 @@
-/**
- * Host half of `@local/dsh-minimal-plus`: the 专注守卫 (focus guard).
- *
- * DSH 0.3.0-rc.4 contract (verified through cordis_inspect Event/Event):
- *   'tools/pre-execute'(exec: ToolExecution, next: () => Promise<PreToolDecision>)
- *       => Promise<PreToolDecision>
- *   PreToolDecision = { kind: 'allow' }
- *                   | { kind: 'deny', reason: string }
- *                   | { kind: 'cancel' }
- *                   | { kind: 'ask', reason?, displayReason? }
- *
- * `exec` carries `name` (tool name), `arguments` (parsed args), `agent`, `host`
- * and `signal`. There is no `payload.deny()` in this version: a denial is the
- * returned decision object, and allowing means calling `next()`.
- *
- * Two guards, both fail-open on internal errors so a guard bug never stalls a task:
- *   1. change scope - a write tool target, or a path in a write-intent shell
- *      command, must stay inside the session workspace or `allowPaths`, and may
- *      never touch `protectedPaths`.
- *   2. verification budget - test/build/lint commands are counted per session;
- *      beyond `maxVerifyRuns` the call is denied with "deliver now" guidance.
- */
-import path from 'node:path'
+import { createHash, randomUUID } from 'node:crypto'
+import { protocol, guidance } from './protocol.js'
+import { feedback, risk } from './policy.js'
+import { registerMemory } from './memory.js'
 
 export const name = 'focus-guard'
+export const inject = ['systemPrompt', 'tools']
 
-const DEFAULT_VERIFY_PATTERNS = [
-  '\\b(npm|pnpm|yarn|bun)\\s+(run\\s+)?(test|build|lint|typecheck)\\b',
-  '\\b(pytest|jest|vitest|mocha|tox|nox|tsc)\\b',
-  '\\bnode\\s+--test\\b',
-  '\\b(dotnet|gradle|mvn)\\b.*\\b(test|build)\\b',
-  '\\bgo\\s+(test|vet|build)\\b',
-  '\\bcargo\\s+(test|build|clippy)\\b',
-  '\\bmake\\s+(test|check)\\b',
-]
-
-const WRITE_TOOL = /\b(?:write|edit|apply_patch|str_replace|create_file|fs_write|notebook_edit)\b/i
-const SHELL_TOOL = /^(?:pwsh|bash|sh|shell|terminal|exec|run_code)$/i
-const PATH_KEYS = ['file_path', 'filePath', 'path', 'target_file', 'filename', 'file', 'target']
-
-const SHELL_WRITE_INTENT = [
-  /\b(?:Set-Content|Add-Content|Out-File|Clear-Content|Set-Item|New-Item|New-ItemProperty|Set-ItemProperty|Copy-Item|Move-Item|Rename-Item|Remove-Item|Remove-ItemProperty)\b/i,
-  /\b(?:mkdir|md|rmdir|rd|del|erase|ren|move|copy|tee|touch|truncate|chmod|chown|dd)\b/i,
-  /\bgit\s+(?:apply|checkout|reset|clean|stash|commit|merge|rebase|push|pull|init|clone)\b/i,
-  /(?:^|[^\w])(?:>>|>)\s*(?:"[^"]+"|'[^']+'|[^\s;&|]+)/,
-]
-
-const PATH_TOKEN = /[A-Za-z]:[\\/][^\s"'`;|&<>]+|\\\\[^\s"'`;|&<>]+|(?:\.{1,2}[\\/]|[\\/])[^\s"'`;|&<>]+/g
-
-function asList(value, fallback = []) {
-  if (Array.isArray(value)) return value
-  return value === undefined || value === null ? fallback : [value]
+function workdir(ctx, exec) {
+  const session = exec.agent?.session
+  return ctx.get?.('workingDirectory')?.get(session ?? {id:exec.agent.id}) || session?.header?.cwd || exec.host?.cwd || process.cwd()
 }
 
-function withinRoot(target, root) {
-  const rel = path.relative(root, target)
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+function verification(exec, patterns) {
+  if (/^document_(render|convert)$/.test(exec.name)) return 'office'
+  if (!/^(pwsh|bash|shell|exec_command)$/.test(exec.name)) return
+  const command = exec.arguments?.command ?? exec.arguments?.cmd ?? ''
+  if (!patterns.some(pattern => pattern.test(command))) return
+  return createHash('sha256').update(JSON.stringify([exec.name, command, exec.arguments.cwd, exec.arguments.workdir])).digest('hex')
 }
 
-function argsOf(exec) {
-  const args = exec?.arguments
-  return args && typeof args === 'object' && !Array.isArray(args) ? args : {}
-}
-
-function pickPath(args) {
-  for (const key of PATH_KEYS) {
-    const value = args[key]
-    if (typeof value === 'string' && value.length > 0) return value
-    if (Array.isArray(value)) {
-      const first = value.find((item) => typeof item === 'string' && item.length > 0)
-      if (first) return first
-    }
-  }
-  return undefined
-}
-
-function commandOf(exec) {
-  const command = argsOf(exec).command
-  return typeof command === 'string' ? command : ''
-}
-
-/**
- * Register the two guards on the preset's scoped context.
- * @param {object} ctx - Cordis plugin context.
- * @param {object} config - Row config from cordis.patch.yml.
- */
 export function apply(ctx, config = {}) {
-  const configuredWorkspace = config.workspace ? path.resolve(config.workspace) : undefined
-  const allowPathInputs = asList(config.allowPaths)
-  const protectedPathInputs = asList(config.protectedPaths, ['.git', '.env'])
-  const configuredBudget = Number(config.maxVerifyRuns)
-  const maxVerifyRuns = Number.isFinite(configuredBudget) ? configuredBudget : 2
-  const logOnly = config.logOnly === true
-  const guardShellWrites = config.guardShellWrites !== false
-
-  const log = (...parts) => console.log('[focus-guard]', ...parts)
-  const verifyPatterns = asList(config.verifyPatterns, DEFAULT_VERIFY_PATTERNS)
-    .map((source) => {
-      try {
-        return new RegExp(String(source), 'i')
-      } catch (error) {
-        log('bad verify pattern ignored:', String(source), error?.message)
-        return undefined
-      }
-    })
-    .filter(Boolean)
-
-  const verifyCounts = new Map()
-  log(`active. workspace=${configuredWorkspace ?? 'session'} maxVerifyRuns=${maxVerifyRuns} logOnly=${logOnly} guardShellWrites=${guardShellWrites}`)
-
-  /** Resolve the workspace root for one call: explicit config > session directory > tool host cwd. */
-  function workspaceOf(exec) {
-    if (configuredWorkspace) return configuredWorkspace
-    const agent = exec?.agent
-    const workingDirectory = ctx.get?.('workingDirectory')
-    if (workingDirectory && agent) {
-      try {
-        const dir = workingDirectory.get(agent.session ?? { id: agent.id })
-        if (typeof dir === 'string' && dir.length > 0) return path.resolve(dir)
-      } catch {
-        // Fall through to the tool host or the process directory.
-      }
-    }
-    const hostCwd = exec?.host?.cwd
-    if (typeof hostCwd === 'string' && hostCwd.length > 0) return path.resolve(hostCwd)
-    return path.resolve(process.cwd())
+  const enforce = !config.logOnly && config.enforce !== false
+  const patterns = config.verifyPatterns?.map(pattern => new RegExp(pattern, 'i')) ?? [
+    /\b(?:mvnw?|gradlew?|npm|pnpm|yarn|bun|dotnet|cargo|go|make)\b[^\n;|]*\b(?:build|test|package|verify|check|lint|typecheck)\b/i,
+    /\b(?:pytest|jest|vitest|mocha|tox|nox|tsc|node --test|build\.cmd)\b/i,
+  ]
+  const limit = Number.isSafeInteger(config.failureLimit) && config.failureLimit > 0 ? config.failureLimit : 2
+  const agents = new WeakMap()
+  const pending = new WeakMap()
+  const usage = new WeakMap()
+  ctx.on('session/event', (session, event) => {
+    if (event.type !== 'assistant/message' || !event.data?.usage) return
+    const counts = usage.get(session) ?? { steps: 0, output: 0 }
+    counts.steps++
+    counts.output += event.data.usage.outputTokens ?? 0
+    usage.set(session, counts)
+  })
+  function state(agent) {
+    if (!agents.has(agent)) agents.set(agent, { failures: new Map(), hits: 0, calls: 0, errors: 0 })
+    return agents.get(agent)
   }
-
-  /** Check one resolved target against protected paths and allowed roots. */
-  function targetProblem(target, root, allowPaths, protectedPaths) {
-    if (protectedPaths.some((p) => withinRoot(target, p))) {
-      return `禁止修改受保护路径：${target}`
-    }
-    if (!withinRoot(target, root) && !allowPaths.some((p) => withinRoot(target, p))) {
-      return `超出本次任务允许的改动范围：${target}。只允许工作区及 allowPaths 声明的路径，请回到任务范围内。`
-    }
-    return undefined
-  }
-
-  /** Return a deny decision, or undefined in observe-only mode. */
-  function deny(reason) {
-    log(logOnly ? 'WOULD DENY:' : 'DENY:', reason)
-    if (logOnly) return undefined
-    return { kind: 'deny', reason }
-  }
-
-  /** Decide on one pending call without touching `next()`. */
-  function inspect(exec) {
-    const tool = String(exec?.name ?? '')
-    const sessionId = String(exec?.agent?.id ?? 'default')
-    const root = workspaceOf(exec)
-    const allowPaths = allowPathInputs.map((p) => path.resolve(root, p))
-    const protectedPaths = protectedPathInputs.map((p) => path.resolve(root, p))
-
-    if (WRITE_TOOL.test(tool)) {
-      const raw = pickPath(argsOf(exec))
-      if (!raw) return undefined
-      const target = path.resolve(root, raw)
-      const problem = targetProblem(target, root, allowPaths, protectedPaths)
-      return problem ? deny(problem) : undefined
-    }
-
-    if (!SHELL_TOOL.test(tool)) return undefined
-    const command = commandOf(exec)
-    if (!command) return undefined
-
-    if (verifyPatterns.some((re) => re.test(command))) {
-      const used = verifyCounts.get(sessionId) || 0
-      if (used >= maxVerifyRuns) {
-        return deny(
-          `验证额度已用完（${used}/${maxVerifyRuns}）。请停止重复测试，直接交付当前结果，并说明尚未验证的部分。`,
-        )
-      }
-      verifyCounts.set(sessionId, used + 1)
-      log(`verify ${used + 1}/${maxVerifyRuns}: ${command.slice(0, 120)}`)
-    }
-
-    if (!guardShellWrites || !SHELL_WRITE_INTENT.some((re) => re.test(command))) return undefined
-
-    PATH_TOKEN.lastIndex = 0
-    let match
-    while ((match = PATH_TOKEN.exec(command)) !== null) {
-      const raw = match[0].replace(/[),;]+$/, '')
-      if (!raw) continue
-      let target
-      try {
-        target = path.resolve(root, raw)
-      } catch {
-        continue
-      }
-      const problem = targetProblem(target, root, allowPaths, protectedPaths)
-      if (problem) return deny(problem)
-    }
-    return undefined
-  }
+  ctx.systemPrompt.section({ name: 'focus-guard:protocol', order: 155, text: protocol })
+  ctx.on('agent/pre-step', async ({messages}, next) => {
+    const decision = await next()
+    if (decision.kind !== 'enter') return decision
+    const request = messages.filter(message => message.source?.kind === 'user').flatMap(message => message.content).map(part => part.text ?? '').join('\n')
+    const text = guidance(request)
+    if (!text) return decision
+    const reminder = {id:randomUUID(),role:'user',source:{kind:'focus-guard'},content:[{type:'text',text:`<system-reminder>\n${text}\n</system-reminder>`}]}
+    return {...decision, messages:[...decision.messages, reminder]}
+  })
+  const memory = registerMemory(ctx, {...config, enforce})
 
   ctx.on('tools/pre-execute', async (exec, next) => {
-    try {
-      const decision = inspect(exec)
-      if (decision) return decision
-      return next()
-    } catch (error) {
-      log('internal error (pass-through):', error?.message)
-      return next()
+    const stats = state(exec.agent)
+    let root = config.workspace
+    try { root ??= workdir(ctx, exec) } catch { root = exec.host?.cwd }
+    const key = verification(exec, patterns)
+    const failed = stats.failures.get(key)
+    let reason = risk(exec.name, exec.arguments ?? {}, root, config)
+    if (failed && failed.count >= limit && Date.now() - failed.time < 120_000) {
+      reason ??= key === 'office' ? 'office' : 'repeat'
     }
+    if (reason) {
+      stats.hits++
+      stats.last = reason
+      if (enforce) return { kind: 'deny', reason: `交付守卫：${feedback[reason]}` }
+      ctx.logger?.info(`[focus-guard] WOULD DENY: ${reason}`)
+    }
+    return next()
+  })
+
+  ctx.on('tools/execute', async (exec, next) => {
+    pending.set(exec, verification(exec, patterns))
+    await memory.before(exec)
+    return next()
+  })
+  ctx.on('tools/result', (exec, result) => {
+    if (!pending.has(exec)) return
+    const key = pending.get(exec)
+    pending.delete(exec)
+    const stats = state(exec.agent)
+    stats.calls++
+    const text = result.content?.filter(part => part.type === 'text').map(part => part.text).join('\n') ?? ''
+    const error = result.isError || /\[exit code: -?[1-9]\d*\]\s*$/.test(text) || Boolean(key && /^(?:Traceback \(most recent call last\):|\[INFO\] BUILD FAILURE\s*$|ModuleNotFoundError:|Error: sandbox-local:)/m.test(text))
+    if (error) stats.errors++
+    memory.observe(exec, error)
+    if (!error && /^(write|edit|apply_patch|create_file|fs_write)$/.test(exec.name)) {
+      for (const id of stats.failures.keys()) if (id !== 'office') stats.failures.delete(id)
+    }
+    if (!key) return
+    if (!error) {
+      stats.failures.delete(key)
+      return
+    }
+    if (key === 'office' && !/LibreOffice conversion failed|EPIPE|broken pipe|renderer unavailable/i.test(text)) return
+    const previous = stats.failures.get(key)
+    const time = Date.now()
+    const count = previous && time - previous.time < 120_000 ? previous.count + 1 : 1
+    stats.failures.set(key, { count, time })
+    if (stats.failures.size > 64) stats.failures.delete(stats.failures.keys().next().value)
+  })
+
+  ctx.inject(['commands'], scope => {
+    scope.effect(() => scope.commands.register({
+      name: 'delivery-status',
+      description: '查看交付守卫状态与当前 Agent 的工具统计',
+      handler: ({ agent }) => {
+        const stats = state(agent)
+        const last = stats.last ? ` 最近：${feedback[stats.last]}` : ''
+        const counts = usage.get(agent.session)
+        const tokens = counts ? `模型响应 ${counts.steps} 次，输出 ${counts.output} Token。` : ''
+        return { kind: 'success', text: `极简+ · ${enforce ? '拦截' : '观察'}｜工具 ${stats.calls}，错误 ${stats.errors}，规则命中 ${stats.hits}。${tokens}${last}\n项目记忆：${memory.status(agent)}` }
+      },
+    }), 'delivery-guard:status')
   })
 }

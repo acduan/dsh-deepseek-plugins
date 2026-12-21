@@ -76,7 +76,7 @@ packages/
 - 保留内置极简模式的核心：同一句极简人设、持久 Shell（Windows 为 pwsh）、`read_image`、自动压缩与 `/compact`；
 - **人设层**：极简人设 + 五条执行约束（先想清再动手、一次验证即交付、只做被要求的改动、不越界读取、结尾只说结果）；
 - **项目层**：`agent-instructions` 自动加载项目 `AGENTS.md`，`docs/AGENTS.md` 是可复制的模板；
-- **硬守卫层**：`focus-guard` 监听 `tools/pre-execute`，按 DSH 0.3.0-rc.4 真实事件签名做改动范围拦截 + 验证命令每会话次数上限；
+- **交付守卫**：在 `minimal-plus` 内统一维护开发与文档规则、自动项目记忆、范围与批量操作检查、重复失败止损及 `/delivery-status`；不再安装单独的 `delivery-guard`；
 - 内置 DSH 原生 `/init`：扫描项目生成面向 DSH 使用的 `AGENTS.md` 骨架，不依赖 Codex CLI；
 - 不加入标准模式的 `read` / `write` / `edit` / `apply_patch`、文件搜索、Web、任务、待办、子代理等工具。
 

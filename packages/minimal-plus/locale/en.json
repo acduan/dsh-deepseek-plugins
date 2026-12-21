@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Minimal+ Focus Guard",
-    "description": "An enhanced preset separate from the built-in Minimal mode: the minimal persona, persistent shell and read_image stay, plus five execution rules, automatic project AGENTS.md loading, and tool-level guards that deny out-of-scope writes and cap verification commands per session. Includes a DSH-native /init command that scans the project and writes a DSH-oriented AGENTS.md skeleton without Codex CLI. Select Minimal+ Focus Guard for a new session.",
+    "description": "Persistent shell and read_image with task-specific guidance, project AGENTS.md maintenance, scope checks, bulk operation checks and repeated failure limits. Includes /init and /delivery-status.",
     "detail": "docs/DETAIL.md"
   }
 }

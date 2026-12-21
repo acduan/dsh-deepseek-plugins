@@ -75,7 +75,7 @@ test('the manifest declares a local bundle for the running DSH', () => {
   assert.equal(manifest.exports['./init'], './init.js')
   assert.equal(manifest.exports['./icon'], './icon.svg')
   assert.equal(manifest.exports['./locale/*.json'], './locale/*.json')
-  for (const pattern of ['index.js', 'init.js', 'cordis.patch.yml', 'locale/*.json', 'docs', 'icon.svg', 'README.md']) {
+  for (const pattern of ['index.js', 'init.js', 'memory.js', 'protocol.js', 'policy.js', 'cordis.patch.yml', 'locale/*.json', 'docs', 'icon.svg', 'README.md']) {
     assert.ok(manifest.files.includes(pattern), `files must include ${pattern}`)
   }
   for (const file of [
@@ -139,7 +139,8 @@ test('project instructions and the hard guard are wired with expected defaults',
   assert.equal(guard.name, '@local/dsh-minimal-plus')
   assert.deepEqual(guard.config, {
     logOnly: false,
-    maxVerifyRuns: 2,
+    failureLimit: 2,
+    autoMemory: true,
     allowPaths: [],
     protectedPaths: ['.git', '.env'],
     guardShellWrites: true,

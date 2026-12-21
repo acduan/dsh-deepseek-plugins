@@ -1,9 +1,9 @@
 {
   "name": "@local/dsh-minimal-plus",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
-  "description": "极简+ · 专注守卫：极简人设 + 持久 Shell + 执行纪律 + 工具层范围/验证守卫",
+  "description": "极简+ · 专注守卫：持久 Shell、开发与文档交付规则、自动项目记忆及失败止损",
   "license": "MIT",
   "exports": {
     ".": "./index.js",
@@ -13,6 +13,9 @@
   },
   "files": [
     "index.js",
+    "policy.js",
+    "protocol.js",
+    "memory.js",
     "init.js",
     "cordis.patch.yml",
     "locale/*.json",

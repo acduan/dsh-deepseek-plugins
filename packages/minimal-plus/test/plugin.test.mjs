@@ -14,6 +14,9 @@ function harness(config = {}, workspace = path.resolve('workspace-root')) {
   const logs = []
   const workingDirectory = { get: () => workspace }
   const ctx = {
+    systemPrompt: {section() {}},
+    inject() {},
+    logger: {info: line => logs.push(line)},
     on: (event, fn) => {
       if (event === 'tools/pre-execute') handler = fn
       return () => {}
@@ -81,22 +84,13 @@ test('allowPaths permits an otherwise outside target', async () => {
   assert.deepEqual(await h.run('write', { file_path: outside(h, 'a.txt') }), ALLOW)
 })
 
-test('verify commands are counted per session and denied past the budget', async () => {
+test('legacy session budget no longer blocks valid builds', async () => {
   const h = harness({ maxVerifyRuns: 2 })
   assert.deepEqual(await h.run('pwsh', { command: 'pnpm run test' }), ALLOW)
   assert.deepEqual(await h.run('pwsh', { command: 'npm run build' }, { id: 'session-1' }), ALLOW)
   const third = await h.run('pwsh', { command: 'pnpm run test' }, { id: 'session-1' })
-  assert.equal(third.kind, 'deny')
-  assert.match(third.reason, /验证额度已用完/)
-  // A different session starts with a fresh budget.
+  assert.deepEqual(third, ALLOW)
   assert.deepEqual(await h.run('pwsh', { command: 'pnpm run test' }, { id: 'session-2' }), ALLOW)
-})
-
-test('a custom verify pattern replaces the default list', async () => {
-  const h = harness({ maxVerifyRuns: 0, verifyPatterns: ['\\bCHECKME\\b'] })
-  const decision = await h.run('pwsh', { command: 'CHECKME now' })
-  assert.equal(decision.kind, 'deny')
-  assert.deepEqual(await h.run('pwsh', { command: 'pnpm run test' }), ALLOW)
 })
 
 test('logOnly reports but never denies', async () => {
@@ -123,6 +117,8 @@ test('guardShellWrites: false disables only the shell path check', async () => {
 test('an internal error passes the call through', async () => {
   let handler
   const ctx = {
+    systemPrompt: {section() {}},
+    inject() {},
     on: (event, fn) => { if (event === 'tools/pre-execute') handler = fn },
     get: () => {
       throw new Error('service lookup exploded')
