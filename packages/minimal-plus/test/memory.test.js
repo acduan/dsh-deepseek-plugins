@@ -21,17 +21,19 @@ test('缺失或重复标记时不覆盖；不写入任意命令', () => {
   assert.equal(updateBlock('<!-- delivery-guard:begin -->', [], new Map()), null)
 })
 
-async function turn({ mode='minimal-plus', sandbox='workspace-write', file='src/index.js', prompt='开发功能', failed=false, config={} }={}) {
+async function turn({ mode='minimal-plus', sandbox='workspace-write', file='src/index.js', prompt='开发功能', failed=false, config={}, snapshots }={}) {
   const hooks = {}
   const writes = []
   const root = process.cwd()
-  const agent = {session:{header:{agentPreset:mode, cwd:root}}}
+  const agent = {session:{header:{cwd:root}}}
   const services = {
+    agentPresets:{},
+    sessionProjections:{stateOf:(session,key)=>key === 'agentPreset' ? mode : undefined},
     sandboxPolicy:{ resolve:()=>({mode:sandbox,workspaceRoot:root}) },
     fs:{
       resolve: file => file,
       processPath: () => `${root}/AGENTS.md`,
-      listDir: () => [{name:'package.json',type:'file'}],
+      listDir: () => snapshots ? snapshots.shift() : [{name:'package.json',type:'file'}],
       stat: () => undefined,
       writeText: (...args) => writes.push(args),
     },
@@ -40,10 +42,38 @@ async function turn({ mode='minimal-plus', sandbox='workspace-write', file='src/
   const call = {agent, turn:1, signal:new AbortController().signal, messages:[{source:{kind:'user'},content:[{text:prompt}]}]}
   await hooks['agent/pre-step']?.(call, () => ({kind:'enter'}))
   memory.observe({agent,name:'write',arguments:{file_path:file}},failed)
-  memory.observe({agent,name:'pwsh',arguments:{command:'npm test'}},false)
+  memory.observe({agent,name:'pwsh',arguments:{command:snapshots ? 'python generate.py' : 'npm test'}},failed)
   await hooks['agent/turn-stopping']?.(call)
   return writes
 }
+
+test('无项目清单时识别脚本新增或更新的 Word，不保存文件名', async () => {
+  const entry = {name:'内部资料.docx',type:'file',version:'new'}
+  for (const before of [[], [{...entry,version:'old'}]]) {
+    const writes = await turn({prompt:'整理成 Word',file:entry.name,snapshots:[before,[entry]]})
+    assert.equal(writes.length,1)
+    assert.match(writes[0][1], /Word 文档/)
+    assert.doesNotMatch(writes[0][1], /内部资料/)
+    assert.equal(updateBlock(writes[0][1], [], new Map(), ['Word']), writes[0][1])
+  }
+})
+
+test('文档未变、临时文件、限定输出、只读和失败不写入', async () => {
+  const entry = {name:'正文.docx',type:'file',version:'v1'}
+  for (const options of [{snapshots:[[entry],[entry]]},{snapshots:[[],[{...entry,name:'~$正文.docx'}]]},
+    {prompt:'只输出 Word'},{sandbox:'read-only'},{failed:true},{mode:'standard'}]) {
+    assert.deepEqual(await turn({prompt:'生成 Word',file:entry.name,snapshots:[[],[entry]],...options}),[])
+  }
+})
+
+test('独立开发文件不要求存在包清单，不记录文件名', async () => {
+  for (const [file,label] of [['app.java','Java'],['看板.html','前端'],['query.sql','数据库'],['data.cpt','报表'],['detail.jrxml','报表']]) {
+    const writes = await turn({file,prompt:'开发',snapshots:[[]]})
+    assert.equal(writes.length,1)
+    assert.ok(writes[0][1].includes(label))
+    assert.ok(!writes[0][1].includes(file))
+  }
+})
 
 test('开发轮次结束自动创建，沿用沙箱策略', async () => {
   const writes = await turn()

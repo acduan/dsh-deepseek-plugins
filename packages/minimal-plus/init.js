@@ -98,7 +98,7 @@ export function renderAgentsMd({ projectName, workspace, stack, summary, command
     '',
     '## DSH 使用约定',
     `- 本会话工作区：\`${workspace}\``,
-    '- 推荐预设：极简+ · 专注守卫（执行纪律人设 + 项目 AGENTS.md 自动加载 + 工具层硬守卫）',
+    '- 推荐预设：极简+ · 专注守卫（系统执行规则 + 项目 AGENTS.md 自动加载 + 工具层硬守卫）',
     '- 技能按需加载：输入 `/技能名` 或让模型调用 `skill` 工具，完整内容只在调用时进入上下文',
     '- 常用命令：`/init` 重新生成骨架、`/compact` 压缩会话、`/goal` 设定目标',
     '- 权限默认 workspace-write；越界写入会被 focus-guard 拦截，确需放开时改该插件的 allowPaths',
@@ -199,7 +199,16 @@ async function generate(ctx, invocation) {
 
   invocation.signal.throwIfAborted()
   const expected = existing && existing.type === 'file' ? undefined : { kind: 'createIfAbsent' }
-  await fs.writeText(agentsTarget, content, expected, invocation.signal)
+  const policy = ctx.get('sandboxPolicy')?.resolve({ session: invocation.agent.session })
+  try {
+    await fs.writeText(agentsTarget, content, expected, invocation.signal, policy)
+  } catch (error) {
+    if (error.code !== 'FS_SANDBOX_DENIED') throw error
+    const text = policy?.mode === 'read-only'
+      ? '当前会话为只读，无法初始化。请切换到工作区可写后重新发送 `/init`。'
+      : `当前会话不允许写入 ${targetDir}。请确认已选择正确的可写项目目录。`
+    return { kind: 'error', text }
+  }
   return {
     kind: 'success',
     text: `已生成 ${path.join(targetDir, 'AGENTS.md')}（技术栈：${stack}）。请人工审核「待补充」项与禁区，并把关键禁区同步到 focus-guard 的 protectedPaths。`,
@@ -212,7 +221,7 @@ export function apply(ctx) {
     scope.effect(
       () => scope.commands.register({
         name: 'init',
-        description: '扫描项目并生成面向 DSH 的 AGENTS.md 骨架',
+        description: '直接发送即可在当前项目生成 AGENTS.md，默认不覆盖已有文件',
         input: { hint: '[目录] [--force]' },
         handler: (invocation) => generate(ctx, invocation),
       }),

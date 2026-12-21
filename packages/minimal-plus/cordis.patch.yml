@@ -1,7 +1,7 @@
 # 极简+ · 专注守卫（minimal-plus）
 #
 # 独立于内置「极简模式」的增强预设。三层结构：
-#   1. 人设层：极简人设 + 5 条全局执行约束（软约束，模型主动遵守）
+#   1. 系统提示层：极简人设 + focus-guard 常驻执行规则
 #   2. 项目层：agent-instructions 自动加载项目 AGENTS.md；docs/AGENTS.md 是模板
 #   3. 硬约束层：focus-guard 检查改动范围、批量操作与重复失败
 #
@@ -10,6 +10,8 @@
 # 动手方式仍与内置极简一致：持久 Shell + read_image；不加 read/write/edit、
 # 文件搜索、Web、任务、待办、子代理、plan、Computer Use 等工具。
 - insert:
+    - id: minimal-plus-feedback
+      name: '@local/dsh-minimal-plus'
     - id: preset-minimal-plus
       name: '@deepseek-ai/dsh-agent-preset'
       config:
@@ -23,15 +25,7 @@
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
-              prefix: |-
-                You are a helpful software engineer assistant.
-
-                执行纪律（必须主动遵守；工具层另有硬守卫）：
-                1. 先想清完整方案再动手，一次性交付成型结果；不输出思考过程，不分多轮提交半成品。仅当缺失信息会改变结果方向时一次问清，其余按合理默认直接做。
-                2. 做一次必要验证，再按变更风险补充回归；失败先修复原因，禁止无变化重复尝试。
-                3. 只做被要求的改动：不顺手重构，不加未要求的功能、依赖或文档，匹配现有代码风格。
-                4. 不浏览、搜索、枚举当前工作目录及会话明确指定路径之外的目录或文件；确需访问先说明理由征得同意。
-                5. 完成后一两句话说明结果与改动点，不复述过程。
+              prefix: You are a helpful software engineer assistant.
               includeRuntimeContext: false
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
@@ -48,7 +42,7 @@
           # 硬约束层：见 index.js。事件签名按 DSH 0.3.0-rc.4：
           # tools/pre-execute(exec, next) => Promise<PreToolDecision>
           - id: focus-guard
-            name: '@local/dsh-minimal-plus'
+            name: '@local/dsh-minimal-plus/guard'
             config:
               logOnly: false
               failureLimit: 2

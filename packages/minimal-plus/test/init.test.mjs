@@ -26,8 +26,9 @@ function makeFs({ names = ENTRY_NAMES, files = {}, existingAgents = false } = {}
     },
     listDir: async () => entries,
     readBytes: async (t) => Buffer.from(files[t.displayPath] ?? '', 'utf8'),
-    writeText: async (t, content, expected) => {
-      state.written = { target: t.displayPath, content, expected }
+    writeText: async (t, content, expected, signal, policy) => {
+      if (policy?.mode === 'read-only') throw Object.assign(new Error('denied'), { code: 'FS_SANDBOX_DENIED' })
+      state.written = { target: t.displayPath, content, expected, policy }
       state.existingAgents = true
       return { operation: 'create', version: 2, before: null, after: content }
     },
@@ -37,6 +38,7 @@ function makeFs({ names = ENTRY_NAMES, files = {}, existingAgents = false } = {}
 
 function harness(options = {}) {
   const { fs, state } = makeFs(options)
+  const session = { id: 's1', header: { cwd: WORKSPACE } }
   let registration
   const scope = {
     commands: { register: (definition) => { registration = definition; return () => {} } },
@@ -46,14 +48,34 @@ function harness(options = {}) {
     inject: (names, fn) => fn(scope),
     get: (service) => {
       if (service === 'fs') return fs
+      if (service === 'sandboxPolicy') return {
+        resolve: subject => {
+          assert.equal(subject.session, session)
+          return { mode: options.mode ?? 'workspace-write', workspaceRoot: WORKSPACE }
+        },
+      }
       if (service === 'workingDirectory') return { get: () => WORKSPACE }
       return undefined
     },
   }
   apply(ctx)
   assert.ok(registration, 'apply must register a command')
-  return { registration, state, invoke: (rawInput) => registration.handler({ rawInput, agent: { id: 's1' }, signal: { throwIfAborted() {} } }) }
+  return { registration, state, invoke: (rawInput) => registration.handler({ rawInput, agent: { id: 's1', session }, signal: { throwIfAborted() {} } }) }
 }
+
+test('sending /init without arguments uses the session workspace, not the host cwd', async () => {
+  const { state, invoke } = harness()
+  assert.equal((await invoke()).kind, 'success')
+  assert.deepEqual(state.written.policy, { mode: 'workspace-write', workspaceRoot: WORKSPACE })
+})
+
+test('a read-only denial is returned as a command result, not a gateway exception', async () => {
+  const { state, invoke } = harness({ mode: 'read-only' })
+  const result = await invoke('')
+  assert.equal(result.kind, 'error')
+  assert.match(result.text, /只读/)
+  assert.equal(state.written, undefined)
+})
 
 test('the plugin declares the command-init name', () => {
   assert.equal(name, 'command-init')

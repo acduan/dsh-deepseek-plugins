@@ -74,8 +74,9 @@ packages/
 **极简+ · 专注守卫** 预设：内置「极简模式」保持原样，本包新增一个独立预设 `minimal-plus`，把「加工具」改为「加纪律」。
 
 - 保留内置极简模式的核心：同一句极简人设、持久 Shell（Windows 为 pwsh）、`read_image`、自动压缩与 `/compact`；
-- **人设层**：极简人设 + 五条执行约束（先想清再动手、一次验证即交付、只做被要求的改动、不越界读取、结尾只说结果）；
-- **项目层**：`agent-instructions` 自动加载项目 `AGENTS.md`，`docs/AGENTS.md` 是可复制的模板；
+- **系统提示层**：保留极简人设，守卫常驻五条执行规则，按任务补充开发或文档指导；
+- **项目层**：`AGENTS.md` 保存项目摘要，`PROJECT_EXPERIENCE.md` 按项目记录执行经验，每轮最多选取 3 条相关经验，不写全局记忆；
+- **验证与统计**：关联文档生成和复验，识别重复写入失败及重复成功的开发验证，使用 `/delivery-status` 查看阶段耗时估算与经验采纳情况；
 - **交付守卫**：在 `minimal-plus` 内统一维护开发与文档规则、自动项目记忆、范围与批量操作检查、重复失败止损及 `/delivery-status`；不再安装单独的 `delivery-guard`；
 - 内置 DSH 原生 `/init`：扫描项目生成面向 DSH 使用的 `AGENTS.md` 骨架，不依赖 Codex CLI；
 - 不加入标准模式的 `read` / `write` / `edit` / `apply_patch`、文件搜索、Web、任务、待办、子代理等工具。

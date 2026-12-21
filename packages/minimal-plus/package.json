@@ -1,21 +1,28 @@
 {
   "name": "@local/dsh-minimal-plus",
-  "version": "0.4.0",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "description": "极简+ · 专注守卫：持久 Shell、开发与文档交付规则、自动项目记忆及失败止损",
   "license": "MIT",
   "exports": {
-    ".": "./index.js",
+    ".": "./feedback.js",
+    "./guard": "./index.js",
+    "./client": "./client.js",
     "./init": "./init.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "files": [
     "index.js",
+    "client.js",
+    "feedback.js",
     "policy.js",
     "protocol.js",
     "memory.js",
+    "experience.js",
+    "execution.js",
+    "workflow.js",
     "init.js",
     "cordis.patch.yml",
     "locale/*.json",
@@ -30,6 +37,11 @@
     "dsh": "^0.3.0-rc.4"
   },
   "dsh": {
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-commands"]
+    },
     "bundle": {
       "patch": "./cordis.patch.yml"
     }

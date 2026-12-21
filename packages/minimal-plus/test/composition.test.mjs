@@ -71,11 +71,13 @@ test('the manifest declares a local bundle for the running DSH', () => {
   assert.equal(manifest.private, true)
   assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(manifest.engines.dsh, '^0.3.0-rc.4')
-  assert.equal(manifest.exports['.'], './index.js')
+  assert.equal(manifest.exports['.'], './feedback.js')
+  assert.equal(manifest.exports['./guard'], './index.js')
+  assert.equal(manifest.exports['./client'], './client.js')
   assert.equal(manifest.exports['./init'], './init.js')
   assert.equal(manifest.exports['./icon'], './icon.svg')
   assert.equal(manifest.exports['./locale/*.json'], './locale/*.json')
-  for (const pattern of ['index.js', 'init.js', 'memory.js', 'protocol.js', 'policy.js', 'cordis.patch.yml', 'locale/*.json', 'docs', 'icon.svg', 'README.md']) {
+  for (const pattern of ['index.js', 'init.js', 'memory.js', 'experience.js', 'execution.js', 'workflow.js', 'protocol.js', 'policy.js', 'cordis.patch.yml', 'locale/*.json', 'docs', 'icon.svg', 'README.md']) {
     assert.ok(manifest.files.includes(pattern), `files must include ${pattern}`)
   }
   for (const file of [
@@ -91,7 +93,7 @@ test('the patch inserts one independent preset and never touches built-in minima
   const doc = patchDoc()
   assert.equal(doc.length, 1)
   assert.deepEqual(Object.keys(doc[0]), ['insert'])
-  assert.deepEqual(doc[0].insert.map((row) => row.id), ['preset-minimal-plus'])
+  assert.deepEqual(doc[0].insert.map((row) => row.id), ['minimal-plus-feedback', 'preset-minimal-plus'])
   const config = preset().config
   assert.equal(preset().name, '@deepseek-ai/dsh-agent-preset')
   assert.equal(config.id, 'minimal-plus')
@@ -117,16 +119,13 @@ test('the preset keeps only the minimal tool surface plus the three discipline l
   assert.deepEqual(plugin('tool-fs').config, { read: false, readImage: true, write: false, edit: false })
 })
 
-test('persona carries the five execution rules without complete: true', (t) => {
+test('persona keeps only the minimal identity without complete: true', (t) => {
   if (yaml === undefined) return t.skip('js-yaml not resolvable from this profile')
   const config = plugin('persona').config
   assert.equal(plugin('persona').name, '@deepseek-ai/dsh-persona')
   assert.equal(config.complete, undefined, 'complete would suppress agent-instructions')
   assert.equal(config.includeRuntimeContext, false)
-  assert.match(config.prefix, /You are a helpful software engineer assistant\./)
-  for (const rule of ['先想清完整方案', '做一次必要验证', '只做被要求的改动', '不浏览、搜索、枚举', '完成后一两句话']) {
-    assert.ok(config.prefix.includes(rule), `persona must include rule: ${rule}`)
-  }
+  assert.equal(config.prefix, 'You are a helpful software engineer assistant.')
 })
 
 test('project instructions and the hard guard are wired with expected defaults', (t) => {
@@ -136,7 +135,7 @@ test('project instructions and the hard guard are wired with expected defaults',
   assert.equal(instructions.config.maxBytes, 65536)
 
   const guard = plugin('focus-guard')
-  assert.equal(guard.name, '@local/dsh-minimal-plus')
+  assert.equal(guard.name, '@local/dsh-minimal-plus/guard')
   assert.deepEqual(guard.config, {
     logOnly: false,
     failureLimit: 2,
