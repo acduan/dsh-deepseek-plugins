@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "极简+ · 执行效率守卫",
-    "description": "持久 Shell 与 read_image，按任务引入开发及文档规范，自动维护 AGENTS.md，检查越界写入、批量清理与重复失败。支持 /init 和 /delivery-status。",
+    "description": "保留持久 Shell 与 read_image，按最短有效路径交付。模型自主规划、估时和分配生成预算；插件实时监护、分阶段分析 Token、校准历史估算，提示重复操作与必要验收。按需加载开发和文档规范，维护项目记忆、复用经验和环境能力，检查越界写入、批量清理并限制重复失败。支持 /init、/delivery-monitor、/delivery-status、/delivery-benefit。",
     "detail": "docs/DETAIL.md"
   }
 }

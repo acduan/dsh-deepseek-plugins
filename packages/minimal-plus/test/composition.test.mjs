@@ -190,6 +190,25 @@ test('the persistent shell keeps only the platform terminal tool', (t) => {
   }
 })
 
+test('release version, preset title and command summaries stay in sync', () => {
+  const read = file => fs.readFileSync(path.join(packageRoot, file), 'utf8')
+  const manifest = JSON.parse(read('package.json'))
+  const { title } = JSON.parse(read('locale/zh.json')).meta
+  assert.ok(manifest.files.includes('CHANGELOG.md'))
+  for (const file of ['README.md', 'docs/DETAIL.md', 'CHANGELOG.md']) {
+    const content = read(file)
+    assert.ok(content.startsWith(`# ${title}`), file)
+    assert.ok(content.includes(`v${manifest.version}`), file)
+  }
+  const summaries = ['zh', 'en'].map(locale => JSON.parse(read(`locale/${locale}.json`)).meta.description)
+  for (const summary of [...summaries, read('docs/DETAIL.md'), read('README.md')]) {
+    for (const command of ['/init', '/delivery-monitor', '/delivery-status', '/delivery-benefit']) {
+      assert.ok(summary.includes(command), `missing ${command}`)
+    }
+  }
+  if (yaml) assert.equal(preset().config.name, title)
+})
+
 test('locale, detail document, AGENTS template and icon are valid', () => {
   for (const locale of ['zh', 'en']) {
     const data = JSON.parse(fs.readFileSync(path.join(packageRoot, 'locale', `${locale}.json`), 'utf8'))

@@ -1,4 +1,6 @@
-# 极简+ · 执行效率守卫 0.8.0
+# 极简+ · 执行效率守卫 v0.9.0
+
+模型按依赖和风险选择最短有效路径，插件监控资源消耗、提示复用已有证据并限制重复失败。查看[版本记录](CHANGELOG.md)或[命令和配置](docs/DETAIL.md)。
 
 在 Desktop 的本地插件中链接仓库内的 `packages/minimal-plus` 目录，移除单独的 `@local/dsh-delivery-guard` 注册，完全重启 DSH，新建会话选择「极简+ · 执行效率守卫」。不改变默认模型和其他模式，不要再安装旧版交付守卫。
 
@@ -90,4 +92,6 @@
 
 本模式不提供 Office 原生渲染工具、通用技能工具或附加权限。文档保真与分页核验是操作规范，不是自动生成器。命令匹配可能误报或漏报，不替代权限沙箱、数据库权限、备份或审核。
 
-配置项和启停方法见 [详细说明](docs/DETAIL.md)。在本目录运行 `node --test`；要核对 Electron 内置预设，需用安装包的 Node 运行时并设置 `DSH_INSTALL_DIR` 指向内置 `@deepseek-ai/dsh-base`。
+## 版本维护
+
+每次功能升级同步更新 `package.json`、中英文 `locale`、预设简介、`docs/DETAIL.md`、本页、仓库总览及 `CHANGELOG.md`。在本目录运行 `node --test`，核对打包清单和 DSH 展示内容后同步 GitHub。要核对 Electron 内置预设，需用安装包的 Node 运行时并设置 `DSH_INSTALL_DIR` 指向内置 `@deepseek-ai/dsh-base`。

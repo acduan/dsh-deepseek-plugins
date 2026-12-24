@@ -9,7 +9,7 @@ packages/
   cross-review/          交叉复核模式：预设 + 复核工具 + 模型设置页（单一插件）
   dsh-bloom-color/       主题色（仅配色）：默认（DSH） + Bloom 15 套 + dsh-theme-palette 4 套 + 调色板切换器
   codex-theme/           Codex 外观：29 套 Codex 预设 + 三基色 + 对比度 + 字体（派生算法生成全部语义 token）
-  minimal-plus/          极简+ · 专注守卫：极简预设 + 执行纪律 + AGENTS.md + /init + 工具层范围/验证守卫
+  minimal-plus/          极简+ · 执行效率守卫：自主规划、实时监护、Token 分析、项目记忆及安全止损
 ```
 
 ## 插件
@@ -71,17 +71,18 @@ packages/
 
 ### 6) minimal-plus — `@local/dsh-minimal-plus`
 
-**极简+ · 专注守卫** 预设：内置「极简模式」保持原样，本包新增一个独立预设 `minimal-plus`，把「加工具」改为「加纪律」。
+**极简+ · 执行效率守卫 v0.9.0** 是独立预设 `minimal-plus`，不改变内置极简模式。模型按任务依赖和风险选择最短有效路径，不因工具等待时间长而升级执行复杂度。
 
 - 保留内置极简模式的核心：同一句极简人设、持久 Shell（Windows 为 pwsh）、`read_image`、自动压缩与 `/compact`；
 - **系统提示层**：保留极简人设，守卫常驻五条执行规则，按任务补充开发或文档指导；
 - **项目层**：`AGENTS.md` 保存项目摘要，`PROJECT_EXPERIENCE.md` 按项目记录执行经验，每轮最多选取 3 条相关经验，不写全局记忆；
-- **验证与统计**：关联文档生成和复验，识别重复写入失败及重复成功的开发验证，使用 `/delivery-status` 查看阶段耗时估算与经验采纳情况；
+- **规划和复用**：模型自主估时、分配生成预算，按历史样本校准，复用近期工作区环境能力，合并独立只读操作；
+- **监护与统计**：`/delivery-monitor` 打开跟随主题的可拖动面板，`/delivery-status` 查看阶段耗时、Token、验证与经验，`/delivery-benefit` 区分插件开销、实际拦截及潜在收益；
 - **交付守卫**：在 `minimal-plus` 内统一维护开发与文档规则、自动项目记忆、范围与批量操作检查、重复失败止损及 `/delivery-status`；不再安装单独的 `delivery-guard`；
 - 内置 DSH 原生 `/init`：扫描项目生成面向 DSH 使用的 `AGENTS.md` 骨架，不依赖 Codex CLI；
 - 不加入标准模式的 `read` / `write` / `edit` / `apply_patch`、文件搜索、Web、任务、待办、子代理等工具。
 
-细节见 [packages/minimal-plus/README.md](packages/minimal-plus/README.md)。
+详见[使用说明](packages/minimal-plus/README.md)与[更新日志](packages/minimal-plus/CHANGELOG.md)。
 
 ## dsh 插件规范 / 目录结构
 

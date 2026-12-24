@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Minimal+ Execution Efficiency Guard",
-    "description": "Persistent shell and read_image with task-specific guidance, project AGENTS.md maintenance, scope checks, bulk operation checks and repeated failure limits. Includes /init and /delivery-status.",
+    "description": "Keep the persistent shell and read_image. The model plans the shortest reliable path, estimates time and budgets output. Monitor live progress, review token use by phase and calibrate estimates with history. Reuse project memory, experience and environment checks. Includes development and document guidance, verification prompts, scope and bulk-operation checks, and retry limits. Commands: /init, /delivery-monitor, /delivery-status, /delivery-benefit.",
     "detail": "docs/DETAIL.md"
   }
 }

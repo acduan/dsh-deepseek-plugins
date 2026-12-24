@@ -1,9 +1,9 @@
 {
   "name": "@local/dsh-minimal-plus",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "private": true,
   "type": "module",
-  "description": "极简+ · 执行效率守卫：模型自主规划、生成预算、验收证据、项目记忆及失败止损",
+  "description": "极简+ · 执行效率守卫：最短有效路径、自主规划与估时、分阶段 Token 分析、实时监护、项目记忆、环境复用及安全止损",
   "license": "MIT",
   "exports": {
     ".": "./feedback.js",
@@ -34,7 +34,8 @@
     "locale/*.json",
     "docs",
     "icon.svg",
-    "README.md"
+    "README.md",
+    "CHANGELOG.md"
   ],
   "scripts": {
     "test": "node --test"

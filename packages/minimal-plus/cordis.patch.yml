@@ -18,8 +18,8 @@
         id: minimal-plus
         name: 极简+ · 执行效率守卫
         description: >-
-          持久 Shell + read_image，自动维护项目 AGENTS.md，按需引入开发和文档规则，
-          检查越界写入、整盘扫描、数据库批量清理及重复失败。
+          保留持久 Shell 与 read_image。按最短有效路径规划和验收，支持估时、生成预算、实时监护与分阶段 Token 分析。
+          复用项目记忆、经验及环境能力，检查越界写入、批量清理和重复失败。
         order: 6
         plugins:
           - id: persona
