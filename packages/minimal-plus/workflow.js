@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { createHash } from 'node:crypto'
+import { trackProbe } from './efficiency.js'
 
 function identity(value) {
   const normalized = path.normalize(value)
@@ -101,6 +102,7 @@ function writeSignature(script) {
 }
 
 export function trackExecution(review, exec, script, output, error, validation, time) {
+  review.stepTools = (review.stepTools ?? 0) + 1
   const signature = script && writeSignature(script)
   if (signature) {
     review.writes ??= new Set()
@@ -108,12 +110,52 @@ export function trackExecution(review, exec, script, output, error, validation, 
     else if (review.writes.has(signature)) review.repeatWrite = true
     else if (review.writes.size < 24) review.writes.add(signature)
   }
-  const edit = /^(?:write|edit|apply_patch|create_file|fs_write|str_replace)$/.test(exec.name) || signature || /\b(?:writeFile(?:Sync)?\(|Add-Content\b|Set-Content\b|Out-File\b|WriteAll(?:Text|Bytes)\()|(?:^|\s)>>?\s*['"]?[\w./\\-]+\.(?:java|js|ts|vue|sql|py)\b/i.test(script)
+  const edit = isEdit(exec, script, signature)
   if (edit) {
+    review.probes?.clear()
+    review.stalled = false
+    review.previewPaths?.clear()
+    review.samePreview = false
+    review.layoutChecked = false
+    review.previewCreated = false
+    review.imagesSinceEdit = 0
+    review.checkingVisual = false
+    review.failedScripts?.clear()
+    review.repeatScript = false
     review.checks?.clear()
     review.lastCheck = undefined
     review.repeatCheck = false
     if (!error) review.firstEdit ??= time
+  }
+  if (!error && !edit && !validation) trackProbe(review, exec, script, output)
+  if (review.visual && !error) {
+    const dimensions = /--dump-dom\b/.test(script) && /"(?:html|body)"\s*:\s*\[\s*\d+(?:\s*,\s*-?\d+){3}\s*\]/.test(output)
+    const layout = dimensions || (/\b(?:scrollWidth|clientWidth|getBoundingClientRect|cellOverflow|DESKTOP_LAYOUT|MOBILE_LAYOUT)\b/i.test(script) && /\b(?:scrollWidth|cellOverflow|DESKTOP_LAYOUT|MOBILE_LAYOUT)\b/i.test(output))
+    if (layout) {
+      review.layouts = (review.layouts ?? 0) + 1
+      review.layoutChecked = true
+    }
+    if (/--screenshot\b|\.screenshot\s*\(|Page\.captureScreenshot/i.test(script)) {
+      review.previewCreated = true
+      review.previewPaths?.clear()
+      review.samePreview = false
+    }
+    const image = exec.name === 'read_image' && (review.previewCreated || review.layoutChecked || review.firstEdit != null)
+    if (image) {
+      const file = exec.arguments?.file_path ?? exec.arguments?.path
+      if (typeof file === 'string') {
+        const paths = review.previewPaths ??= new Set()
+        const key = identity(file)
+        if (paths.has(key)) review.samePreview = true
+        if (paths.size < 64) paths.add(key)
+      }
+      review.images = (review.images ?? 0) + 1
+      review.imagesSinceEdit = (review.imagesSinceEdit ?? 0) + 1
+    }
+    if (layout || image) {
+      review.firstCheck ??= time
+      review.checkingVisual = true
+    }
   }
   if (validation || exec.name === 'execute_sql' || /\b(?:ExportAsFixedFormat|validate_\w+\.py|verify_\w+\.py)\b/i.test(script)) review.firstCheck ??= time
   if (!validation || validation === 'office') return
@@ -121,14 +163,20 @@ export function trackExecution(review, exec, script, output, error, validation, 
   review.checks ??= new Set()
   if (error) {
     review.checks.delete(validation)
+    review.failedCheck = true
     review.lastCheck = undefined
     review.repeatCheck = false
     return
   }
   if (!/\bBUILD SUCCESS(?:FUL)?\b|\b[1-9]\d* passed\b|\bTests run: [1-9]|\bbuilt in \d|\bcompiled successfully\b|^# pass [1-9]/im.test(output)) return
+  review.failedCheck = false
+  if (review.checks.has(validation) || review.lastCheck === validation) review.repeatCheck = true
   if (review.checks.size < 32) review.checks.add(validation)
-  if (review.lastCheck === validation) review.repeatCheck = true
   review.lastCheck = validation
+}
+
+export function isEdit(exec, script, signature = script && writeSignature(script)) {
+  return /^(?:write|edit|apply_patch|create_file|fs_write|str_replace)$/.test(exec.name) || signature || /\b(?:writeFile(?:Sync)?\(|Add-Content\b|Set-Content\b|Out-File\b|WriteAll(?:Text|Bytes)\()|(?:^|\s)>>?\s*['"]?[\w./\\-]+\.(?:java|js|ts|vue|sql|py)\b/i.test(script)
 }
 
 export function phaseReport(review, clock) {

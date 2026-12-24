@@ -98,7 +98,7 @@ export function renderAgentsMd({ projectName, workspace, stack, summary, command
     '',
     '## DSH 使用约定',
     `- 本会话工作区：\`${workspace}\``,
-    '- 推荐预设：极简+ · 专注守卫（系统执行规则 + 项目 AGENTS.md 自动加载 + 工具层硬守卫）',
+    '- 推荐预设：极简+ · 执行效率守卫（系统执行规则 + 项目 AGENTS.md 自动加载 + 工具层硬守卫）',
     '- 技能按需加载：输入 `/技能名` 或让模型调用 `skill` 工具，完整内容只在调用时进入上下文',
     '- 常用命令：`/init` 重新生成骨架、`/compact` 压缩会话、`/goal` 设定目标',
     '- 权限默认 workspace-write；越界写入会被 focus-guard 拦截，确需放开时改该插件的 allowPaths',

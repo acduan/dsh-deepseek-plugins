@@ -1,4 +1,4 @@
-# 极简+ · 专注守卫（minimal-plus）
+# 极简+ · 执行效率守卫（minimal-plus）
 #
 # 独立于内置「极简模式」的增强预设。三层结构：
 #   1. 系统提示层：极简人设 + focus-guard 常驻执行规则
@@ -16,7 +16,7 @@
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: minimal-plus
-        name: 极简+ · 专注守卫
+        name: 极简+ · 执行效率守卫
         description: >-
           持久 Shell + read_image，自动维护项目 AGENTS.md，按需引入开发和文档规则，
           检查越界写入、整盘扫描、数据库批量清理及重复失败。

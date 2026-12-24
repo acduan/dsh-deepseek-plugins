@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Minimal+ Focus Guard",
+    "title": "Minimal+ Execution Efficiency Guard",
     "description": "Persistent shell and read_image with task-specific guidance, project AGENTS.md maintenance, scope checks, bulk operation checks and repeated failure limits. Includes /init and /delivery-status.",
     "detail": "docs/DETAIL.md"
   }

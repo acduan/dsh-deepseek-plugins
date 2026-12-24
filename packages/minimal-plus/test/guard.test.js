@@ -6,12 +6,12 @@ import { guidance } from '../protocol.js'
 
 function fixture(config) {
   const hooks = {}
-  let status
+  const commands = new Map()
   const agent = { session: { header: { cwd: process.cwd() } } }
   const ctx = {
     on(event, handler) { hooks[event] = handler },
     systemPrompt: { section: section => assert.match(section.text, /未验证/) },
-    inject: (_, register) => register({ effect: create => create(), commands: { register: command => { status = command.handler } } }),
+    inject: (_, register) => register({ effect: create => create(), commands: { register: command => commands.set(command.name,command.handler) } }),
   }
   apply(ctx, config)
   async function call(name, args, error, owner = agent) {
@@ -27,8 +27,152 @@ function fixture(config) {
     const decision = await hooks['agent/pre-step']({messages,agent,turn}, () => ({kind:'enter',messages}))
     return decision.messages.at(-1)?.content[0].text ?? ''
   }
-  return { call, step, report: () => status({ agent }).text, record: usage => hooks['session/event'](agent.session, {type:'assistant/message',data:{usage}}) }
+  const emit = (type, time, data) => hooks['session/event'](agent.session, {type,time,data})
+  const report = () => commands.get('delivery-status')({agent}).text
+  const benefit = () => commands.get('delivery-benefit')({agent}).text
+  return { call, step, emit, report, benefit, record: usage => emit('assistant/message', undefined, {usage}) }
 }
+
+test('纯知识问答跳过专项指引，局部修改不附带构建探测', () => {
+  assert.equal(guidance('Java 的泛型是什么意思？'),'')
+  assert.match(guidance('解释当前 Java 项目的配置'),/JDK/)
+  assert.match(guidance('仅修改页面按钮颜色'),/局部改动/)
+  assert.match(guidance('仅修改数据库中的文案'),/数据库方言/)
+})
+
+test('连续分步探查只提示合并一次，已同轮读取不打扰', async () => {
+  const {emit,step,call} = fixture({autoMemory:false})
+  emit('turn/start',Date.now())
+  await step(1,'开发功能')
+  const read = command => call('pwsh',{command})
+  await read('pwd')
+  await read('ls')
+  assert.equal(await step(1),'')
+  await read('cat a.js')
+  assert.equal(await step(1),'')
+  await read('cat b.js')
+  assert.match(await step(1),/同轮发出/)
+  await read('cat c.js')
+  assert.equal(await step(1),'')
+})
+
+test('单文件表头只给相关指引，分开记录布局和预览，轻量任务只提醒一次', async () => {
+  const {step,call,emit,report} = fixture({autoMemory:false})
+  emit('turn/start',Date.now())
+  const prompt = await step(1,'给出简单管理后台的表格表头（含组合列头）样式来5组风格，5种风格在同一html文件')
+  assert.match(prompt,/共享结构/)
+  assert.doesNotMatch(prompt,/数据库|回滚|主数据|迁移|锁文件/)
+  emit('assistant/message',Date.now(),{message:{content:'预计 90–150 秒｜轻量｜生成预算 12000 Token'}})
+  await call('cua_run_code',{code:'document.body.scrollWidth'},{content:[{type:'text',text:'DESKTOP_LAYOUT { scrollWidth: 1440 }'}]})
+  assert.equal(await step(1),'')
+  for (let count=0;count<3;count++) assert.equal(await call('read_image',{file_path:`${count}.png`}), 'allow')
+  assert.match(await step(1),/合并核对/)
+  assert.equal(await step(1),'')
+  assert.match(report(),/视觉核对.*布局检查 1 次，查看预览 3 次/)
+})
+
+test('收益只按失败组估算一次，区分环境，脚本修复后允许回归', async () => {
+  const {call,benefit,record} = fixture({autoMemory:false})
+  record({inputTokens:400,outputTokens:35})
+  const args = {command:'npm test',env:{MODE:'private'}}
+  await call('pwsh',args,'failed')
+  await call('pwsh',args,'failed')
+  assert.equal(await call('pwsh',{...args,command:'  npm test  '}),'deny')
+  assert.equal(await call('pwsh',args),'deny')
+  assert.equal(await call('pwsh',{...args,env:{MODE:'other'}}),'allow')
+  assert.match(benefit(), /输入 400，输出 35/)
+  assert.match(benefit(), /重复验证失败 2 次.*\n.*\n.*1 组/)
+  assert.doesNotMatch(benefit(),/private|npm test/)
+  await call('pwsh',{command:'Set-Content file.js fixed'})
+  assert.equal(await call('pwsh',args),'allow')
+})
+
+test('观察命中不折算收益', async () => {
+  const {call,benefit} = fixture({enforce:false,failureLimit:1})
+  await call('pwsh',{command:'npm test'},'failed')
+  assert.equal(await call('pwsh',{command:'npm test'}),'allow')
+  assert.match(benefit(), /仅观察 1 次/)
+  assert.match(benefit(), /暂无可比样本/)
+})
+
+test('普通脚本重复失败和跨命令重复验证只提醒，不硬拦截', async () => {
+  const {call,step,benefit} = fixture({autoMemory:false})
+  await step(1,'开发')
+  for (const command of ['python task.py','python other.py','python task.py']) {
+    assert.equal(await call('pwsh',{command},'failed'),'allow')
+  }
+  assert.match(await step(1), /同一脚本/)
+  assert.equal(await step(1),'')
+  for (const command of ['npm test','npm run build','npm test']) {
+    await call('pwsh',{command},{content:[{type:'text',text:'10 passed'}]})
+  }
+  assert.match(await step(1), /重复成功/)
+  assert.match(benefit(), /重复操作提醒 2 次/)
+})
+
+test('初估独立于 Token 事件，超时只统计不注入，结束后按初估对比', async () => {
+  const {emit,step,report} = fixture({autoMemory:false})
+  const start = Date.now() - 85000
+  emit('turn/start', start)
+  await step(1,'开发功能')
+  emit('assistant/message', start + 1000, {message:{content:[{type:'text',text:'**预计 60–100 秒**｜修复'}]}})
+  assert.equal(await step(1), '')
+  assert.equal(await step(1), '')
+  emit('assistant/message', Date.now(), {message:{content:'预计 2–3 分钟'}})
+  emit('turn/end', start + 110000)
+  assert.match(report(), /初估 60–100 秒，实际 110 秒，超时 10 秒/)
+  emit('turn/start', Date.now() - 120000)
+  await step(2,'你好')
+  emit('assistant/message', Date.now(), {message:{content:'预计 1–1.5 分钟'}})
+  assert.equal(await step(2), '')
+  assert.equal(await step(2), '')
+})
+
+test('模型计划扩展和高输出分开提示，不重复打扰，不跨轮', async () => {
+  const {emit,step,record,report,benefit} = fixture({autoMemory:false})
+  emit('turn/start',Date.now())
+  await step(1,'给出简单管理后台表头，5种风格在同一html文件')
+  emit('assistant/message',Date.now(),{message:{content:'预计 180–300 秒｜标准｜制作表头、排序、筛选'},usage:{outputTokens:192}})
+  assert.match(await step(1),/排序、筛选/)
+  record({outputTokens:30954})
+  assert.match(await step(1),/单次峰值 30954/)
+  record({outputTokens:40197})
+  assert.equal(await step(1),'')
+  assert.match(report(),/输出峰值 40197/)
+  assert.match(benefit(),/效率提醒 2 次/)
+  emit('turn/start',Date.now())
+  await step(2,'第二次')
+  assert.equal(await step(2),'')
+})
+
+test('验证证据只提示核对，修改后复查不算重复，同版本重看才提醒', async () => {
+  const {emit,step,call} = fixture({autoMemory:false})
+  emit('turn/start',Date.now())
+  await step(1,'开发页面')
+  await call('edit',{file_path:'a.html'})
+  const inspect = () => call('read_image',{file_path:'preview.png'})
+  await inspect()
+  await call('edit',{file_path:'a.html'})
+  await inspect()
+  assert.equal(await step(1),'')
+  await inspect()
+  assert.match(await step(1),/合并核对/)
+  await call('pwsh',{command:'npm test'},{content:[{type:'text',text:'3 passed'}]})
+  assert.match(await step(1),/全部满足即交付/)
+})
+
+test('探查相同命令和输出才计数，观察模式不注入', async () => {
+  for (const enforce of [true,false]) {
+    const {emit,step,call} = fixture({autoMemory:false,enforce})
+    emit('turn/start',Date.now())
+    await step(1,'寻找配置')
+    const scan = text => call('pwsh',{command:'Get-ChildItem'},{content:[{type:'text',text}]})
+    await scan('a'); await scan('b'); await scan('a')
+    assert.equal(await step(1),'')
+    await scan('a')
+    assert.equal((await step(1)).includes('同一探查'),enforce)
+  }
+})
 
 test('第三次成功预览后只提醒一次，不拦截后续验证，不跨轮', async () => {
   const {call,step} = fixture({autoMemory:false})
@@ -52,7 +196,7 @@ test('五条执行规则随守卫注册一次，不依赖用户关键词', () =>
   apply({on() {}, inject() {}, systemPrompt:{section:section => sections.push(section)}})
   assert.equal(sections.length, 1)
   assert.equal(sections[0].name, 'focus-guard:protocol')
-  for (const rule of ['先想清目标', '做一次必要验证', '只做被要求的改动', '不浏览、搜索、枚举', '结尾只说结果']) {
+  for (const rule of ['先想清目标', '每轮用户新消息', '在调用工具前告知', '简单对话同一条紧接答案', '从交付倒排', '剩余时间和修订后的总时长', '做一次必要验证', '只做被要求的改动', '不浏览、搜索、枚举', '结尾只说结果']) {
     assert.equal(sections[0].text.split(rule).length, 2)
   }
 })

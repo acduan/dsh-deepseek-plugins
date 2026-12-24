@@ -1,6 +1,9 @@
 export const protocol = `交付守卫：所有任务必须遵守以下执行规则：
 1. 先想清目标、范围和验收条件再动手，不输出思考过程。只有缺失信息会改变结果时才集中询问。
-2. 做一次必要验证，满足验收条件即交付。仅在验证失败、风险未覆盖或用户明确要求时追加验证；条件不变不重试。
+每轮用户新消息从交付倒排必交项和验收证据，走最短有效路径。简单对话同一条紧接答案，已有信息足够就不用工具。局部小改只定位目标和直接依赖，直接实施，不先遍历项目或枚举环境。优先复用，不为简单示例另建测试工程。
+同一轮集中发出相互独立、同权限的必要只读调用，只取相关片段；依赖前一步结果、需要授权或有副作用的操作分开，不拼接成大脚本。
+多步任务自主选轻量、标准或深入（按依赖和风险，不按耗时），在调用工具前告知「预计 时长区间｜模式｜生成预算 数字 Token｜必交项 → 验收方式」。严格格式仅内部评估。确需延期才报阻碍、剩余时间和修订后的总时长。
+2. 做一次必要验证，集中覆盖必交项和风险。复用同版本同条件的有效证据，改动后只复验受影响项。失败、证据不足或用户要求复测时补查。必交项齐全、无实质缺陷、风险已覆盖，立即交付，不追加润色或探索。不得因预算省略安全检查或必要验证。
 3. 只做被要求的改动，遵循现有风格，不顺手重构或添加无关功能、依赖、文档。
 4. 只读任务所需资料。不浏览、搜索、枚举当前工作目录及会话明确授权路径以外的文件或目录；确需越界先说明理由并取得同意。
 5. 结尾只说结果，默认一两句话交代交付物和必要的未验证项或阻碍，不复述过程。用户要求详细内容时按要求交付。
@@ -10,6 +13,7 @@ export const documentRequest = /delivery-doc|文档|整理成|排版|报告|\b(?
 export const javaRequest = /\b(?:java|jdk|jvm|maven|mvnw?|gradle|spring|mybatis)\b|后端|多模块|打包/i
 export const dashboardRequest = /大屏|看板|可视化|dashboard|echarts/i
 export const frontendRequest = /前端|网页|页面|\b(?:vue\d*|react|vite|node|npm|pnpm|yarn|typescript|css|html)\b/i
+export const visualRequest = /前端|网页|页面|大屏|看板|可视化|\b(?:html|css|vue\d*|react|dashboard|echarts)\b/i
 export const databaseRequest = /数据库|存储过程|查询优化|数据迁移|\b(?:sql|mysql|mariadb|postgres(?:ql)?|psql|oracle|sqlserver|sqlite)\b/i
 export const reportRequest = /报表|帆软|finereport|ureport|jasperreports?|jrxml|\.cpt\b/i
 export const developmentRequest = /delivery-dev|开发|项目|迁移|重构|修复|代码|编译|构建|测试用例|脚本|调试|\b(?:python|build|implement|refactor|debug)\b/i
@@ -18,16 +22,29 @@ export function isDevelopment(request) {
   return [developmentRequest, javaRequest, frontendRequest, dashboardRequest, databaseRequest, reportRequest].some(pattern => pattern.test(request))
 }
 
+export function directQuestion(request) {
+  return request.length <= 120 && /是什么|什么意思|有何区别|有什么区别|语法|怎么用|如何使用|^\s*(?:请)?解释/.test(request) &&
+    !/项目|当前|本地|仓库|这个|此处|最新|文件|截图|附件|实际|修改|生成|创建|运行|检查|查找|执行|修复|迁移|写入|删除|生产|数据库|[\\/@]|delivery-/i.test(request)
+}
+
 export function guidance(request) {
+  if (directQuestion(request)) return ''
+  if (/^.{0,60}(?:只改|仅改|只修改|仅修改|只调整|仅调整)/.test(request) && /颜色|字号|字体大小|文案|按钮文字|边距|标题文字/i.test(request) &&
+    !documentRequest.test(request) && !databaseRequest.test(request) && !/生产|迁移|部署|批量/.test(request)) {
+    return '直接定位指定样式或文案，局部改动，核对差异和受影响效果即交付。'
+  }
   const selected = []
-  if (isDevelopment(request)) selected.push(skills[0].content)
+  const dataWork = databaseRequest.test(request) || /迁移|数据同步|主数据|写回|联调|delivery-dev/i.test(request)
+  if (dataWork) selected.push(skills[0].content)
+  else if (isDevelopment(request) && !visualRequest.test(request)) selected.push('按受影响范围修改；只验证相关路径，必要时扩大回归。')
   if (javaRequest.test(request)) selected.push('核对项目 JDK 与构建工具实际使用的 JDK；优先项目 Wrapper。多模块先验证受影响模块和依赖，跳过测试不算测试通过。')
-  if (frontendRequest.test(request) || dashboardRequest.test(request)) selected.push('沿用锁文件对应的包管理器，不混用。构建后按需检查真实页面、交互和控制台。')
+  if (/\bhtml\b/i.test(request) && !/\b(?:vue\d*|react|vite|npm|pnpm|yarn)\b/i.test(request)) selected.push('静态示例共享结构和数据，仅实现要求的样式，不自行增加业务交互。先覆盖全部必交项，集中核对布局，合并预览；只为缺陷和未覆盖要求补图。')
+  else if (frontendRequest.test(request) || dashboardRequest.test(request)) selected.push('沿用锁文件对应的包管理器，不混用。构建后按需检查真实页面、交互和控制台。')
   if (dashboardRequest.test(request)) selected.push('按目标分辨率检查缩放、遮挡、图表尺寸、空数据和刷新；截图不代表交互正确。')
   if (databaseRequest.test(request)) selected.push('确认数据库方言与目标环境，优先只读核对。不要输出或记忆连接串、凭据和业务行。')
   if (reportRequest.test(request)) selected.push('按原报表引擎核对模板、参数、数据集、汇总口径及导出分页，不把普通文档转换当作报表验收。')
   if (documentRequest.test(request) && (!reportRequest.test(request) || /word|docx|幻灯片/i.test(request))) selected.push(skills[1].content)
-  if (selected.length) selected.push('长脚本先分离数据与逻辑，分段写入并确认大小；复用已有脚本，修改时只传差异。')
+  if (selected.length && !/\bhtml\b/i.test(request)) selected.push('长脚本复用已有逻辑，修改只传差异。')
   return selected.join('\n')
 }
 

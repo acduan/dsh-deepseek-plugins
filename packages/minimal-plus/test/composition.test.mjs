@@ -97,7 +97,7 @@ test('the patch inserts one independent preset and never touches built-in minima
   const config = preset().config
   assert.equal(preset().name, '@deepseek-ai/dsh-agent-preset')
   assert.equal(config.id, 'minimal-plus')
-  assert.equal(config.name, '极简+ · 专注守卫')
+  assert.equal(config.name, '极简+ · 执行效率守卫')
   assert.equal(config.order, 6)
   assert.ok(!JSON.stringify(doc).includes('id: preset-minimal'), 'must not override preset-minimal')
 })

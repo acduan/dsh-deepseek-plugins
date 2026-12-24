@@ -91,7 +91,7 @@ test('rendered skeleton is DSH-oriented and keeps the review warnings', () => {
     directories: ['src', 'tests'],
   })
   for (const marker of [
-    '# demo 项目说明', '## DSH 使用约定', '极简+ · 专注守卫',
+    '# demo 项目说明', '## DSH 使用约定', '极简+ · 执行效率守卫',
     '技能按需加载', '/compact', 'protectedPaths', '## 常用命令',
     'pnpm install', '## 目录与职责', '## 禁区', '## 完成标准', '待补充',
   ]) {

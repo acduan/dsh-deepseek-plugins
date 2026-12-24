@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { lstat } from 'node:fs/promises'
 import { risk } from './policy.js'
-import { documentRequest, isDevelopment } from './protocol.js'
+import { directQuestion, documentRequest, isDevelopment } from './protocol.js'
 import { randomUUID } from 'node:crypto'
 import { collectEvidence, experienceFile, experienceText, hints, parseExperience } from './experience.js'
 import { scriptOf } from './execution.js'
@@ -183,6 +183,7 @@ export function registerMemory(ctx, config) {
       const state = cache.get(agent)
       if (!messages.length) return decision
       const request = messages.filter(message => message.source?.kind === 'user').flatMap(message => message.content).map(part => part.text ?? '').join('\n')
+      if (directQuestion(request)) return decision
       if (cwd(agent) !== state.root || optOut.test(request) || /只(?:生成|输出|保存|创建|交付)|不要额外|only (?:create|output|save)/i.test(request)) state.active = false
       if (!state.active) state.status = '本轮不自动维护'
       else if (!state.documents && documentRequest.test(request)) {
