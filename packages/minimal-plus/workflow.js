@@ -101,7 +101,7 @@ function writeSignature(script) {
   if (target) return identity(`${write[1] ?? write[4]}:${target}`)
 }
 
-export function trackExecution(review, exec, script, output, error, validation, time) {
+export function trackExecution(review, exec, script, output, error, validation, time, task) {
   review.stepTools = (review.stepTools ?? 0) + 1
   const signature = script && writeSignature(script)
   if (signature) {
@@ -110,7 +110,8 @@ export function trackExecution(review, exec, script, output, error, validation, 
     else if (review.writes.has(signature)) review.repeatWrite = true
     else if (review.writes.size < 24) review.writes.add(signature)
   }
-  const edit = isEdit(exec, script, signature)
+  const edit = !task?.auxiliary && isEdit(exec, script, signature)
+  if (task?.phase === '验证') review.firstCheck ??= time
   if (edit) {
     review.probes?.clear()
     review.stalled = false
@@ -176,7 +177,7 @@ export function trackExecution(review, exec, script, output, error, validation, 
 }
 
 export function isEdit(exec, script, signature = script && writeSignature(script)) {
-  return /^(?:write|edit|apply_patch|create_file|fs_write|str_replace)$/.test(exec.name) || signature || /\b(?:writeFile(?:Sync)?\(|Add-Content\b|Set-Content\b|Out-File\b|WriteAll(?:Text|Bytes)\()|(?:^|\s)>>?\s*['"]?[\w./\\-]+\.(?:java|js|ts|vue|sql|py)\b/i.test(script)
+  return /^(?:write|edit|apply_patch|create_file|fs_write|str_replace)$/.test(exec.name) || signature || /\b(?:writeFile(?:Sync)?\(|Add-Content\b|Set-Content\b|Out-File\b|WriteAll(?:Text|Bytes)\()|(?:^|\s)>>?\s*['"]?[\w./\\-]+\.(?:java|js|ts|vue|sql|py|html?)\b/i.test(script)
 }
 
 export function phaseReport(review, clock) {

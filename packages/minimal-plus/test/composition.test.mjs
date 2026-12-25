@@ -102,14 +102,14 @@ test('the patch inserts one independent preset and never touches built-in minima
   assert.ok(!JSON.stringify(doc).includes('id: preset-minimal'), 'must not override preset-minimal')
 })
 
-test('the preset keeps only the minimal tool surface plus the three discipline layers', (t) => {
+test('the preset adds native skills without enabling unrelated tools', (t) => {
   if (yaml === undefined) return t.skip('js-yaml not resolvable from this profile')
   const ids = preset().config.plugins.map((row) => row.id)
   assert.deepEqual(ids, [
-    'persona', 'tool-fs', 'agent-instructions', 'focus-guard', 'command-init', 'compaction', 'persistent-shell',
+    'persona', 'tool-fs', 'skill-filesystem', 'tool-skill', 'agent-instructions', 'focus-guard', 'command-init', 'compaction', 'persistent-shell',
   ])
   for (const absent of [
-    'skill-filesystem', 'tool-skill', 'tool-ask-user', 'planning', 'plan-mode',
+    'tool-ask-user', 'planning', 'plan-mode',
     'minimal-plus-skills', 'tool-bash', 'tool-pwsh', 'tool-fs-search', 'tool-web',
     'tool-jobs', 'tool-schedule', 'tool-todo', 'delegation', 'tool-plugin-manager',
     'tool-cordis', 'tool-office',
@@ -150,10 +150,13 @@ test('project instructions and the hard guard are wired with expected defaults',
   assert.equal(init.config, undefined, 'the /init command needs no row config')
 })
 
-test('/plan, on-demand skills and Computer Use were removed from this preset', (t) => {
+test('use native default skill roots and a compact catalog without /plan or Computer Use', (t) => {
   if (yaml === undefined) return t.skip('js-yaml not resolvable from this profile')
+  assert.deepEqual(plugin('skill-filesystem'), {id:'skill-filesystem',name:'@deepseek-ai/dsh-skill-filesystem'})
+  assert.equal(plugin('tool-skill').name, '@deepseek-ai/dsh-tool-skill')
+  assert.deepEqual(plugin('tool-skill').config, {catalogDescriptionMaxLength:180})
   const text = fs.readFileSync(patchPath, 'utf8')
-  for (const removed of ['dsh-skill-filesystem', 'dsh-tool-skill', 'dsh-tool-ask-user', 'dsh-plan-mode', 'dsh-cua']) {
+  for (const removed of ['dsh-tool-ask-user', 'dsh-plan-mode', 'dsh-cua']) {
     assert.ok(!text.includes(removed), `patch must not reference ${removed}`)
   }
 })

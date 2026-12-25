@@ -23,11 +23,13 @@ export function parseEstimate(content) {
 function updateBudget(clock, text, time) {
   if (typeof text !== 'string') return
   const line = text.slice(0, 500).replace(/[＊*]/g,'')
+  if ((!clock.strategy || !clock.generationBudget) && /^\s*(?:预计|(?:本轮)?(?:生成|输出)?预算|输出约|模式[：:]|(?:轻量|标准|深入)模式)/.test(line)) {
+    readPlan(clock, line.trim().split('\n',3).join('\n'))
+  }
   if (!clock.estimate) {
     const estimate = parseEstimate(line)
     if (!estimate) return
     clock.estimate = estimate
-    readPlan(clock, line.split('\n')[0])
   } else {
     const revision = line.match(/总时长调整为[：:\s]*(.+)/)
     if (!revision) return

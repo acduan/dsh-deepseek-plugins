@@ -9,13 +9,18 @@ export function setScope(clock, request) {
 }
 
 export function readPlan(clock, line) {
-  clock.strategy = line.match(/(?:[｜|，,；;]\s*|模式[：:]\s*)(轻量|标准|深入)(?:模式)?(?=\s|[｜|，,；;。]|$)/)?.[1]
-  const budget = line.match(/生成预算[：:\s约]*(\d+(?:[，,]\d{3})*(?:\.\d+)?)\s*(万|k)?\s*tokens?\b/i)
+  const plan = line.trim().split(/必交项|验收方式|→/)[0]
+  const mode = plan.match(/(?:^|[｜|，,；;\n]\s*|模式[：:]\s*)(轻量|标准|深入)(?:模式)?(?=\s|[｜|，,；;。]|$)/)?.[1]
+  if (mode) clock.strategy ??= mode
+  const fields = plan.split(/[｜|；;\n]/).map(field => field.trim())
+  const implicit = /^预计[：:\s]*\d/.test(plan) && mode
+  const field = fields.find(value => /^(?:(?:本轮)?(?:生成|输出)?预算|输出约)/.test(value)) ?? (implicit && fields.find(value => /^[约~～≈]\s*\d/.test(value)))
+  const budget = field && field.match(/^(?:(?:本轮)?(?:生成|输出)?预算|输出)?[：:\s约~～≈]*(\d+(?:[，,]\d{3})*(?:\.\d+)?)\s*(万|k)?\s*tokens?(?=\s|[。,.，]|$)/i)
   if (budget) {
     const value = Number(budget[1].replace(/[，,]/g,'')) * (budget[2] === '万' ? 10000 : budget[2] ? 1000 : 1)
-    if (Number.isSafeInteger(value) && value > 0) clock.generationBudget = value
+    if (Number.isSafeInteger(value) && value > 0) clock.generationBudget ??= value
   }
-  if (clock.singleExample) {
+  if (clock.singleExample && !clock.extensions) {
     clock.extensions = clock.optional.filter(item => line.includes(item) && !new RegExp(`(?:不做|不加|不含|无需|不实现)${item}`).test(line))
   }
 }

@@ -1,5 +1,6 @@
 import { scriptOf } from './execution.js'
 import { isEdit } from './workflow.js'
+import { purpose } from './progress.js'
 
 const valid = value => Number.isSafeInteger(value) && value >= 0
 
@@ -52,12 +53,7 @@ function stageOf(call) {
   }
   const exec = {name:call.name,arguments:args}
   const script = scriptOf(exec)
-  if (/^(?:read_image|document_render|document_convert)$/.test(call.name)) return '验证'
-  if (/\b(?:audit|verify|check|preview)\.(?:m?js|py|ps1)\b|--screenshot|--dump-dom|Page\.captureScreenshot/i.test(script) && !/\bbuild\.m?js\b/i.test(script)) return '验证'
-  if (isEdit(exec, script) || /(?:^|\s)>{1,2}\s*['"]?[\w./\\-]+\.html?\b/i.test(script)) return '生成'
-  if (/\b(?:pytest|vitest|jest|playwright test|node --test|(?:mvnw?|gradlew?|npm|pnpm|cargo|go)\s+(?:run\s+)?(?:build|test|verify|lint|check))\b/i.test(script)) return '验证'
-  if (/^(?:Remove-Item|rm)\s/i.test(script.trim())) return '收尾'
-  return '准备'
+  return purpose(exec,script,isEdit(exec,script)).phase
 }
 
 export function allocateOutput(clock, message, tokens) {

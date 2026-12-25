@@ -7,7 +7,7 @@
 #
 # 另含 DSH 原生 `/init` 命令：扫描项目生成面向 DSH 使用的 AGENTS.md 骨架。
 #
-# 动手方式仍与内置极简一致：持久 Shell + read_image；不加 read/write/edit、
+# 持久 Shell + read_image + 按需加载技能；不加 read/write/edit、
 # 文件搜索、Web、任务、待办、子代理、plan、Computer Use 等工具。
 - insert:
     - id: minimal-plus-feedback
@@ -18,8 +18,8 @@
         id: minimal-plus
         name: 极简+ · 执行效率守卫
         description: >-
-          保留持久 Shell 与 read_image。按最短有效路径规划和验收，支持估时、生成预算、实时监护与分阶段 Token 分析。
-          复用项目记忆、经验及环境能力，检查越界写入、批量清理和重复失败。
+          保留持久 Shell 与 read_image，支持 /技能名 和模型按需调用自定义技能。按最短有效路径规划和验收，支持估时、生成预算、实时监护与分阶段 Token 分析。
+          按目标识别重复失败，提示核验降级及收尾停滞；复用项目经验及环境能力，检查越界写入和批量清理。
         order: 6
         plugins:
           - id: persona
@@ -34,6 +34,12 @@
               readImage: true
               write: false
               edit: false
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+            config:
+              catalogDescriptionMaxLength: 180
           # 项目层：从项目根到当前目录自动加载 AGENTS.md / CLAUDE.md 等指令文件。
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'

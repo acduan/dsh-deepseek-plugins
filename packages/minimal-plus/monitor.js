@@ -47,13 +47,15 @@ export function snapshot(clock, review, now = Date.now()) {
   const tools = Math.round(toolMs / 1000)
   const nonTool = Math.max(0, Math.round((end - clock.start - toolMs) / 1000))
   const rate = clock.responseMs ? Number((clock.samples * 1000 / clock.responseMs).toFixed(1)) : null
-  const phase = clock.end != null ? clock.outcome ?? '已结束' : clock.busy ? '工具执行中' : review?.closing ? '收尾' : review?.checkingVisual ? '视觉核对' : review?.firstCheck ? '验证' : review?.firstEdit ? '生成' : '分析与响应'
+  const phase = clock.end != null ? clock.outcome ?? '已结束' : clock.busy ? '工具执行中' : review?.closingActive ? '收尾' : review?.checkingVisual ? '视觉核对' : review?.firstCheck ? '验证' : review?.firstEdit ? '生成' : '分析与响应'
   const target = clock.revised ?? clock.estimate
   const budget = target?.high
   const remaining = target && clock.end == null && elapsed < target.high ? [Math.max(0, Math.ceil(target.low - elapsed)), Math.ceil(target.high - elapsed)] : null
   const risk = clock.streak >= 2 ? '连续失败' : elapsed > budget ? (clock.revised ? '超过当前预算' : '超过初估') : ''
   const category = {development:'开发',document:'文档',general:'通用'}[clock.category]
   return {phase, category, elapsed, tools, rate, risk, remaining, initial:clock.estimate, target,
+    purpose:review?.purpose ?? '待识别', idle:review?.idle ?? 0, failures:review?.goal?.failures ?? 0, fallbacks:review?.fallbacks ?? 0,
+    delivery:review?.defects?.size || review?.failedCheck ? '核验未通过' : review?.hasEvidence ? '已有部分验收证据' : review?.hasChange ? '已变更，待核验' : '待确认',
     phases:clock.phases, input:clock.usage.input, total:clock.usage.total, missing:clock.usage.missing, derived:clock.usage.derived, incomplete:clock.usage.incomplete,
     cacheRead:clock.usage.cacheRead, cacheWrite:clock.usage.cacheWrite, reasoning:clock.usage.reasoning,
     strategy:clock.strategy, revisions:clock.revisions ?? 0, adjusted:clock.adjusted,

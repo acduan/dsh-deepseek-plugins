@@ -2,6 +2,22 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createEstimates, parseEstimate } from '../estimates.js'
 
+test('预算独立于估时，兼容实际模型的自然计划，忽略输入及历史样本', () => {
+  for (const field of ['约 8,000 Token','约 8k tokens','约 0.8 万 Token','生成预算 ~8000 Token','输出约 8，000 Token','预算：8000 Token']) {
+    const tracker = createEstimates({})
+    const clock = {start:0}
+    tracker.reminder(clock,'开发')
+    const respond = content => tracker.observe(clock,{type:'assistant/message',data:{message:{content}}})
+    respond('上次生成预算 500 Token')
+    respond('预计 2–5 分钟｜输入约 32000 Token｜历史输出 900 Token')
+    assert.equal(clock.generationBudget,undefined)
+    respond(`预计 2–5 分钟｜标准模式｜${field}｜必交项：完成转换`)
+    respond('预算 2000 Token')
+    assert.equal(clock.generationBudget,8000)
+    assert.equal(clock.strategy,'标准')
+  }
+})
+
 test('五套表头时间线：只校正交付时间，不再按预算升级或催促', () => {
   const tracker = createEstimates({})
   const clock = {start:0}

@@ -33,6 +33,66 @@ function fixture(config) {
   return { call, step, emit, report, benefit, record: usage => emit('assistant/message', undefined, {usage}) }
 }
 
+test('同目标核验异常聚合，辅助写入与无关读取不清零，断言失败不建议跳过', async () => {
+  const {emit,step,call,report,record} = fixture({autoMemory:false})
+  emit('turn/start',Date.now())
+  await step(1,'转换数据为 CSV')
+  const fail = (command,error='Traceback (most recent call last):\nValueError: bad tool') => call('pwsh',{command},error)
+  await fail('python verify_csv.py one.csv')
+  await call('pwsh',{command:'Set-Content verify_csv.py fixed'})
+  await fail('python check_csv.py other.csv')
+  await call('pwsh',{command:'cat notes.txt'},{content:[{type:'text',text:'read'}]})
+  record({outputTokens:30})
+  assert.doesNotMatch(await step(1),/核验工具自身/)
+  await fail('node audit.mjs one.csv')
+  assert.match(await step(1),/核验工具自身/)
+  assert.match(report(),/同目标失败 2 次，降级建议 1 次/)
+  assert.doesNotMatch(await step(1),/核验工具自身/)
+  await step(2,'核验 HTML')
+  await fail('python check.py index.html','AssertionError: missing column')
+  await fail('node verify.js index.html','AssertionError: missing column')
+  assert.doesNotMatch(await step(2),/核验工具自身/)
+  assert.match(report(),/核验未通过/)
+})
+
+test('精确重复核验可拦截，换工具、修复核验器或进入新轮后允许执行', async () => {
+  const {step,call} = fixture({autoMemory:false})
+  await step(1,'核验数据')
+  const check = () => call('pwsh',{command:'python verify.py'},'SyntaxError: invalid')
+  await check()
+  await check()
+  await call('pwsh',{command:'Set-Content extract.py data'})
+  assert.equal(await check(),'deny')
+  assert.equal(await call('pwsh',{command:'node check.js'}),'allow')
+  await call('pwsh',{command:'Set-Content verify.py fixed'})
+  assert.equal(await check(),'allow')
+  await check()
+  await step(2,'重新核验')
+  assert.equal(await check(),'allow')
+})
+
+test('按响应而不是并行工具计数，通用验收后检测停滞，真实编辑恢复制作', async () => {
+  const {emit,step,call,report,record} = fixture({autoMemory:false})
+  emit('turn/start',Date.now())
+  await step(1,'开发')
+  const check = () => call('pwsh',{command:'npm test'},{content:[{type:'text',text:'4 passed'}]})
+  record({outputTokens:42})
+  await check()
+  await step(1)
+  for (let round=1;round<=3;round++) {
+    record({outputTokens:50})
+    await check()
+    await check()
+    const message = await step(1)
+    if (round === 3) assert.match(message,/收尾后/)
+    assert.match(report(),new RegExp(`连续无新证据 ${round} 轮`))
+  }
+  record({outputTokens:30})
+  await call('edit',{file_path:'index.ts'})
+  await step(1)
+  assert.match(report(),/已变更，待核验；连续无新证据 0 轮/)
+})
+
 test('纯知识问答跳过专项指引，局部修改不附带构建探测', () => {
   assert.equal(guidance('Java 的泛型是什么意思？'),'')
   assert.match(guidance('解释当前 Java 项目的配置'),/JDK/)
