@@ -1,9 +1,9 @@
 {
   "name": "@local/dsh-minimal-plus",
-  "version": "0.12.4",
+  "version": "0.12.5",
   "private": true,
   "type": "module",
-  "description": "极简+ · 执行效率守卫：自主规划，按需复用技能与项目经验，静默跟踪进度、分阶段 Token 和验收证据。重复失败时提醒，独立检查安全边界。",
+  "description": "极简+ · 执行效率守卫：按需加载自定义技能、最短有效路径、自主规划与估时、分阶段 Token 分析、实时监护、项目记忆、环境复用及安全止损",
   "license": "MIT",
   "exports": {
     ".": "./feedback.js",
@@ -28,7 +28,6 @@
     "benefit.js",
     "efficiency.js",
     "progress.js",
-    "review.js",
     "session-output.js",
     "tokens.js",
     "capabilities.js",

@@ -18,8 +18,8 @@
         id: minimal-plus
         name: 极简+ · 执行效率守卫
         description: >-
-          自主规划，按需复用技能和项目经验。保留持久 Shell 与 read_image，支持 /技能名。
-          静默跟踪进度、分阶段 Token 和验收证据。明确重复失败时每轮最多提醒一次，安全拦截独立生效。支持 /delivery-review 复盘。
+          保留持久 Shell 与 read_image，支持 /技能名 和模型按需调用自定义技能。按最短有效路径规划和验收，支持估时、历史预算自适应校准、实时监护与分阶段 Token 分析。
+          按目标识别重复失败，提示核验降级及收尾停滞；复用项目经验及环境能力，检查越界写入和批量清理。
         order: 6
         plugins:
           - id: persona

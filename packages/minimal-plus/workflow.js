@@ -62,8 +62,9 @@ function updateDocument(review, command, output, render) {
   const saved = /^\s*saved[ :]+['"]?([^\r\n]+?\.docx)['"]?(?:[ \t]+(?:size[ :=]+)?\d+)?[ \t]*\r?$/im.exec(output)
   if (saved) {
     const target = identity(saved[1])
+    if (target !== review.target) review.rounds = 0
     review.target = target
-    review.revision = {}
+    review.revision = {afterReminder:Boolean(review.reminded)}
   }
   const revision = review.revision ??= {}
   const mismatch = /["']?(?:body_(?:text_)?equal|open_ok|match|allmust)["']?\s*[:=]\s*false\b|\bmissing["']?[ :=]+[1-9]\d*/i.test(output)
@@ -75,11 +76,16 @@ function updateDocument(review, command, output, render) {
   if (saved) review.basename = identity(path.basename(saved[1]))
   if (mismatch || verified || checked) review.contentChecks = (review.contentChecks ?? 0) + 1
   if (mismatch) {
+    review.rounds = 0
     revision.check = '核对未通过'
   } else if (verified || checked) {
     revision.check = verified ? '正文比对一致' : '必备项无缺失'
   }
   if (render) revision.rendered = true
+  if (revision.afterReminder && revision.rendered && !revision.counted && revision.check !== '核对未通过') {
+    review.rounds++
+    revision.counted = true
+  }
   review.stage = [revision.check ?? (review.target ? '已生成，待核对' : ''), revision.rendered ? '已调用预览' : ''].filter(Boolean).join('，')
 }
 
@@ -118,6 +124,8 @@ export function trackExecution(review, exec, script, output, error, validation, 
     review.failedScripts?.clear()
     review.repeatScript = false
     review.checks?.clear()
+    review.lastCheck = undefined
+    review.repeatCheck = false
     if (!error) review.firstEdit ??= time
   }
   if (!error && !edit && !validation) trackProbe(review, exec, script, output)
@@ -154,21 +162,22 @@ export function trackExecution(review, exec, script, output, error, validation, 
   if (!validation || validation === 'office') return
   review.validations++
   review.checks ??= new Set()
-  review.failedChecks ??= new Set()
   if (error) {
     review.checks.delete(validation)
-    review.failedChecks.add(validation)
     review.failedCheck = true
+    review.lastCheck = undefined
+    review.repeatCheck = false
     return
   }
   if (!/\bBUILD SUCCESS(?:FUL)?\b|\b[1-9]\d* passed\b|\bTests run: [1-9]|\bbuilt in \d|\bcompiled successfully\b|^# pass [1-9]/im.test(output)) return
-  review.failedChecks.delete(validation)
-  review.failedCheck = review.failedChecks.size > 0
+  review.failedCheck = false
+  if (review.checks.has(validation) || review.lastCheck === validation) review.repeatCheck = true
   if (review.checks.size < 32) review.checks.add(validation)
+  review.lastCheck = validation
 }
 
 export function isEdit(exec, script, signature = script && writeSignature(script)) {
-  return /^(?:write|edit|apply_patch|create_file|fs_write|str_replace)$/.test(exec.name) || signature || /\b(?:writeFile(?:Sync)?\(|write_(?:text|bytes)\(|Add-Content\b|Set-Content\b|Out-File\b|WriteAll(?:Text|Bytes|Lines)\()|(?:^|\s)>>?\s*['"]?[\w./\\-]+\.(?:java|js|ts|vue|sql|py|html?|css|svg|json|csv|md)\b/i.test(script)
+  return /^(?:write|edit|apply_patch|create_file|fs_write|str_replace)$/.test(exec.name) || signature || /\b(?:writeFile(?:Sync)?\(|Add-Content\b|Set-Content\b|Out-File\b|WriteAll(?:Text|Bytes)\()|(?:^|\s)>>?\s*['"]?[\w./\\-]+\.(?:java|js|ts|vue|sql|py|html?)\b/i.test(script)
 }
 
 export function phaseReport(review, clock) {
@@ -189,7 +198,10 @@ export function documentStep(review, exec, command, output, error) {
   const running = /\b(?:spawnSync|execFileSync|execSync|spawn|execFile)\(/.test(command)
   if (writing && /\.py\b/.test(command)) rememberScript(review.scripts, command, error)
   if (writing && !running) return {writeOnly:true}
-  if (error) return
+  if (error) {
+    review.rounds = 0
+    return
+  }
   const linked = review.scripts.size && /\.py\b/.test(command) ? invokedScript(review.scripts, command) : undefined
   const render = exec.name === 'document_render' || linked?.preview || /\b(?:get_pixmap|render_docx|ExportAsFixedFormat)\b/i.test(command)
   if (render) review.renders++

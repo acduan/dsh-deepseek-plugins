@@ -10,16 +10,10 @@ function messageText(content) {
   return Array.isArray(content) ? content.filter(part => !part?.type || part.type === 'text').map(part => part?.text).join('') : content
 }
 
-function planStart(text) {
-  return text.slice(0,500).replace(/[＊*]/g,'').trimStart()
-    .replace(/^(?:当前计划|本轮计划|执行计划|计划)[：:]\s*(?:预计)?\s*(?:约)?\s*(?=\d)/,'预计 ')
-    .replace(/^预计(?:用时|耗时)?[：:\s]*约?\s*(?=\d)/,'预计 ')
-}
-
 export function parseEstimate(content) {
   const text = messageText(content)
   if (typeof text !== 'string') return
-  const match = planStart(text).match(/^预计[：:\s]*(\d+(?:\.\d+)?)\s*(秒|分钟?|小时)?\s*[-–—~～至到]\s*(\d+(?:\.\d+)?)\s*(秒|分钟?|小时)/)
+  const match = text.slice(0, 100).replace(/[＊*]/g, '').match(/^\s*预计[：:\s]*(\d+(?:\.\d+)?)\s*(秒|分钟?|小时)?\s*[-–—~～至到]\s*(\d+(?:\.\d+)?)\s*(秒|分钟?|小时)/)
   if (!match) return
   const low = Number(match[1]) * units[match[2] ?? match[4]]
   const high = Number(match[3]) * units[match[4]]
@@ -28,7 +22,7 @@ export function parseEstimate(content) {
 
 function updateBudget(clock, text, time) {
   if (typeof text !== 'string') return
-  const line = planStart(text)
+  const line = text.slice(0, 500).replace(/[＊*]/g,'')
   if ((!clock.strategy || !clock.generationBudget) && /^\s*(?:预计|(?:本轮)?(?:生成|输出)?预算|输出约|模式[：:]|(?:轻量|标准|深入)模式)/.test(line)) {
     readPlan(clock, line.trim().split('\n',3).join('\n'))
   }
@@ -77,20 +71,22 @@ function profileKey(clock, request) {
   const selection = clock.selection
   if (!selection?.model) return
   const kind = clock.singleExample ? 'example' : clock.risky ? 'risk' : /修复|修改|调整/.test(request) ? 'edit' : 'other'
-  const profile = [selection.provider, selection.model, selection.reasoningEffort, clock.category, kind,clock.medium,clock.intent,clock.largeWork]
+  const medium = /svg|矢量|绘制|画一/i.test(request) ? 'graphic' : /html|网页|页面|大屏|前端/i.test(request) ? 'web' : /报表|数据库|sql|excel|csv/i.test(request) ? 'data' : clock.category
+  const inspect = /只读|只(?:需|做|要)?(?:分析|评估|检查|排查|研究|审查)|不(?:要|需)?(?:修改|改动|写入|动代码)/.test(request) ||
+    /调研|分析|研究|检索|查询|排查|审查|评估|解释|对比/.test(request) && !/生成|实现|优化|修改|修复|创建|开发|写入/.test(request)
+  const intent = inspect ? 'inspect' : /修复|修改|调整|优化/.test(request) ? 'edit' : /转换|整理|导出/.test(request) ? 'convert' : 'create'
+  const large = /多模块|跨模块|全量|批量|多文件|端到端|全链路/.test(request)
+  const profile = [selection.provider, selection.model, selection.reasoningEffort, clock.category, kind,medium,intent,large]
   return 'tokens_' + createHash('sha256').update(JSON.stringify(profile)).digest('hex').slice(0,24)
 }
 
-function typicalOutput(rows) {
-  const actual = rows.map(row => row[1]).sort((left,right) => left-right)
-  return Math.round((actual[Math.floor((rows.length-1)/2)] + actual[Math.floor(rows.length/2)]) / 2)
-}
-
 function benchmark(rows) {
+  const actual = rows.map(row => row[1]).sort((left,right) => left-right)
+  const median = Math.round((actual[Math.floor((rows.length-1)/2)] + actual[Math.floor(rows.length/2)]) / 2)
   const declared = rows.filter(row=>row[0]>0)
   const error = declared.reduce((sum,[budget,used]) => sum + Math.abs(budget-used)/used,0)
-  const detail = declared.length ? `，模型预算平均绝对百分比误差 ${Math.round(error * 100 / declared.length)}%` : ''
-  return `同模型同类近 ${rows.length} 轮输出中位数 ${typicalOutput(rows)} Token${detail}`
+  const detail = declared.length ? `，预算平均绝对百分比误差 ${Math.round(error * 100 / declared.length)}%` : ''
+  return {median,text:`同模型同类近 ${rows.length} 轮输出中位数 ${median} Token${detail}`}
 }
 
 export function createEstimates(ctx) {
@@ -133,7 +129,7 @@ export function createEstimates(ctx) {
     const { category, estimate } = clock
     const updates = estimate ? [[category,[estimate.low,estimate.high,actual]]] : []
     if (clock.profile && (clock.generationBudget || clock.calls >= 3) && clock.output > 0 && clock.usage?.missing === 0 && !clock.changedModel &&
-      !clock.unresolved && !clock.streak && clock.errors < 3 && !clock.signals?.has('进展停滞') && !clock.signals?.has('收尾停滞')) {
+      !clock.streak && clock.errors < 3 && !clock.signals?.has('进展停滞') && !clock.signals?.has('收尾停滞')) {
       updates.push([clock.profile,[clock.generationBudget ?? 0,clock.output]])
     }
     for (const [key,sample] of updates) {
@@ -148,15 +144,18 @@ export function createEstimates(ctx) {
   function reminder(clock, request) {
     if (!clock || clock.end != null) return ''
     if (!clock.category && request) {
-      clock.category = documentRequest.test(request) ? 'document' : isDevelopment(request) ? 'development' : 'general'
       setScope(clock, request)
+      clock.category = documentRequest.test(request) ? 'document' : isDevelopment(request) ? 'development' : 'general'
       clock.profile = profileKey(clock,request)
       const samples = history.get(clock.profile)
       if (samples?.length >= 3) {
-        clock.historyBudget = typicalOutput(samples)
-        clock.benchmark = benchmark(samples)
-        return clock.benchmark
+        const reference = benchmark(samples)
+        clock.historyBudget = reference.median
+        clock.benchmark = reference.text
+        return `${clock.benchmark}。结合实际范围估算，不必用完预算。`
       }
+      const rows = history.get(clock.category)
+      if (rows?.length >= 3) return `${categories[clock.category]}类${summary(rows)}。仅作校准参考，按本轮复杂度独立估时。`
     }
     return ''
   }

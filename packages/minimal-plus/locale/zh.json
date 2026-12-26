@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "极简+ · 执行效率守卫",
-    "description": "自主规划，按需调用技能和项目经验。静默跟踪进度、分阶段 Token 与验收证据，明确重复失败时每轮最多提醒一次。安全拦截独立生效。支持 /技能名、/init、/delivery-monitor、/delivery-status、/delivery-benefit、/delivery-review。",
+    "description": "支持 /技能名 和模型按需调用自定义技能，保留持久 Shell 与 read_image。模型自主规划、估时和分配预算；实时监护分阶段 Token，结合历史校准，按工作目标识别重复失败、核验异常与收尾停滞。复用项目记忆、经验和环境能力，按需读取指定会话答复，检查越界写入和批量清理。支持 /init、/delivery-monitor、/delivery-status、/delivery-benefit。",
     "detail": "docs/DETAIL.md"
   }
 }

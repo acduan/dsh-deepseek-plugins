@@ -3,7 +3,7 @@ import test from 'node:test'
 import { capabilityHint, rememberCapabilities } from '../capabilities.js'
 import { startMonitor, observeResponse } from '../monitor.js'
 import { tokenReport, newUsage, recordUsage, usageReport } from '../tokens.js'
-import { recordEfficiency } from '../efficiency.js'
+import { budgetOf, efficiencyHint } from '../efficiency.js'
 import { createEstimates } from '../estimates.js'
 
 test('宿主总量优先，缓存及推理不重复相加，消息去重，缺总量标估算', () => {
@@ -28,15 +28,12 @@ test('按响应中的实际工具分配阶段，准备异常只报一次，预�
     if (command) clock.calls++
   }
   emit('node --version',3000)
-  recordEfficiency(clock,{})
-  recordEfficiency(clock,{})
-  assert.deepEqual([...clock.signals],['准备偏重'])
+  assert.match(efficiencyHint(clock,{}),/准备阶段/)
+  assert.equal(efficiencyHint(clock,{}),'')
   emit('Set-Content app.html page',11000)
-  recordEfficiency(clock,{})
-  assert.ok(clock.signals.has('生成偏重'))
+  assert.match(efficiencyHint(clock,{}),/制作阶段/)
   emit('node audit.mjs',9000)
-  recordEfficiency(clock,{})
-  assert.ok(clock.signals.has('验证偏重'))
+  assert.match(efficiencyHint(clock,{}),/验收投入/)
   emit('',2000)
   assert.deepEqual(clock.phases,{准备:3000,生成:11000,验证:9000,收尾:2000})
   clock.finished = true
@@ -52,6 +49,35 @@ test('环境能力按工作区和用途隔离，失败与过期失效', () => {
   assert.equal(capabilityHint(root,'HTML',1800000),'')
   rememberCapabilities(root,'node --version','failed',true,2)
   assert.equal(capabilityHint(root,'HTML',3),'')
+})
+
+test('同类有效样本至少三条才校准，保留声明，跨媒介和换模型不复用', async () => {
+  const tracker = createEstimates({})
+  function create(request='绘制 SVG') {
+    const clock = {...startMonitor(0),selection:{model:'model-a'},calls:3}
+    tracker.reminder(clock,request)
+    return clock
+  }
+  for (const output of [90000,6000,12000,18000]) {
+    const clock = create()
+    assert.deepEqual(budgetOf(clock),{})
+    if (output === 90000) clock.signals = new Set(['进展停滞'])
+    clock.end = 2000
+    clock.output = output
+    tracker.observe(clock,{type:'turn/end'})
+    await new Promise(resolve=>setImmediate(resolve))
+  }
+  const clock = create()
+  assert.deepEqual(budgetOf(clock),{value:12000,source:'历史参考'})
+  assert.doesNotMatch(clock.benchmark,/误差/)
+  clock.generationBudget = 6000
+  assert.equal(budgetOf(clock).value,6000)
+  clock.generationBudget = 3000
+  assert.deepEqual(budgetOf(clock),{value:12000,source:'历史校准'})
+  assert.equal(clock.generationBudget,3000)
+  clock.changedModel = true
+  assert.equal(budgetOf(clock).value,3000)
+  assert.deepEqual(budgetOf(create('生成 HTML')),{})
 })
 
 test('预算校准按模型和任务类型分组，排除漏报输出', async () => {
