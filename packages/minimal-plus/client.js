@@ -33,7 +33,7 @@ window.__ModuleLoader__.load({
 
     function openPanel(name, result, sessionId, active) {
       const live = name === 'delivery-monitor' && result.kind === 'success'
-      const title = name === 'delivery-status' ? '交付状态' : name === 'delivery-benefit' ? '成本与收益' : '实时监护'
+      const title = name === 'delivery-status' ? '交付状态' : name === 'delivery-benefit' ? '成本与收益' : name === 'delivery-review' ? '历史效率' : '实时监护'
       const host = document.createElement('aside')
       host.setAttribute('aria-label', `极简+ ${title}`)
       const root = host.attachShadow({mode:'open'})
@@ -93,8 +93,9 @@ window.__ModuleLoader__.load({
         find('#risk').textContent = data.risk ?? ''
         find('#metrics').hidden = data.elapsed == null
         if (data.elapsed == null) return
-        const percent = data.generationBudget && !data.missing ? Math.round(data.output * 100 / data.generationBudget) : null
-        find('#budget').textContent = data.missing ? '输出用量缺失，仅显示已上报部分' : percent == null ? '未声明生成预算' : `生成预算已用 ${percent}% · ${data.generationBudget.toLocaleString()} Token`
+        const budget = data.effectiveBudget ?? data.generationBudget
+        const percent = budget && !data.missing ? Math.round(data.output * 100 / budget) : null
+        find('#budget').textContent = data.missing ? '输出用量缺失，仅显示已上报部分' : percent == null ? '未声明生成预算' : `${data.budgetSource ?? '模型'}预算已用 ${percent}% · ${budget.toLocaleString()} Token`
         find('progress').style.display = percent == null ? 'none' : 'block'
         find('#signals').textContent = data.signals?.length ? `本轮提示：${data.signals.join('、')}` : ''
         find('progress').value = percent ?? 0
@@ -110,6 +111,7 @@ window.__ModuleLoader__.load({
           ...Object.entries(data.phases ?? {}).map(([stage,tokens]) => [`${stage}输出 · 推断`,tokens.toLocaleString()]),
           ['工具调用 / 失败', `${data.calls} / ${data.errors}`], ['工具用时', duration(data.tools)],
           ['操作目的',data.purpose ?? '—'], ['交付证据',data.delivery ?? '—'],
+          ['连续探查 / 无匹配',`${data.probes ?? 0} / ${data.empty ?? 0}`], ['断言失败 / 拦截',`${data.defect ?? 0} / ${data.blocked ?? 0}`],
           ['无新证据 / 同目标失败',`${data.idle ?? 0} / ${data.failures ?? 0}`], ['降级建议',`${data.fallbacks ?? 0} 次`],
           ['首次响应结束', duration(data.firstResponse)], ['开发验证', `${data.validations} 次`],
           ['布局检查', `${data.layouts ?? 0} 次`], ['查看预览', `${data.images ?? 0} 次`],
@@ -157,7 +159,7 @@ window.__ModuleLoader__.load({
         let closePanel
         ctx.effect?.(() => () => closePanel?.())
         ctx.on('command/executed', (sessionId, name, result) => {
-          if (!['init','delivery-status','delivery-monitor','delivery-benefit'].includes(name)) return
+          if (!['init','delivery-status','delivery-monitor','delivery-benefit','delivery-review'].includes(name)) return
           if (!result?.text) return
           const scope = ctx.sessions.scope(sessionId)
           if (!scope) return

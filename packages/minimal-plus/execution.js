@@ -21,6 +21,22 @@ export function executionFailed(result, text, executable) {
   return executable ? failedOutput(text) : /\[exit code: -?[1-9]\d*\]\s*$/.test(text)
 }
 
+function simpleSearch(script) {
+  if (!/^\s*(?:rg|grep|git\s+grep)(?:\.exe)?\s/i.test(script) || /[\r\n`$]/.test(script.trim())) return false
+  const command = script.trim().replace(/'[^']*'|"[^"\\]*"/g,'pattern')
+  return /^[^'";&|<>]+(?:\|\s*Select-Object\s+-First\s+\d+)?$/i.test(command)
+}
+
+export function classifyResult(result, text, script, executable) {
+  if (/^(?:Error:\s*)?交付守卫：/.test(text) && result.isError) return 'blocked'
+  const codes = [result.exitCode,result.returncode,result.structuredContent?.exitCode].filter(Number.isInteger)
+  const clean = text.trim()
+  if ((clean === '[exit code: 1]' || !clean && codes.includes(1)) && codes.every(code=>code===1) && simpleSearch(script)) return 'empty'
+  if (!executionFailed(result,text,executable)) return 'success'
+  if (executable && /\b(?:Assertion(?:Failed)?Error:|[1-9]\d* failed\b|Tests run:.*\b(?:Failures|Errors):\s*[1-9])/im.test(text)) return 'defect'
+  return 'error'
+}
+
 export function archiveAllowed(requests, script, root) {
   if (!/\.zip\b/i.test(script) || !/\b(?:ZipFile\s*\(|ZipFile\]::OpenRead|Expand-Archive\b|unzip\b|7z\s+[lx]\b)/i.test(script)) return true
   const files = [...script.matchAll(/(?:^|[\s,(=])(?:[rbf]{0,2}['"]([^'"\r\n]+\.zip)['"]|([^\s'"(),;]+\.zip)\b)/gi)]

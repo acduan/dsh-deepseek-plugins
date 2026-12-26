@@ -76,9 +76,15 @@ test('按响应而不是并行工具计数，通用验收后检测停滞，真�
   emit('turn/start',Date.now())
   await step(1,'开发')
   const check = () => call('pwsh',{command:'npm test'},{content:[{type:'text',text:'4 passed'}]})
+  await call('edit',{file_path:'index.ts'})
   record({outputTokens:42})
   await check()
   await step(1)
+  assert.doesNotMatch(report(),/收尾观察后/)
+  record({outputTokens:50})
+  await call('pwsh',{command:'npm run build'},{content:[{type:'text',text:'built in 30ms'}]})
+  await step(1)
+  assert.match(report(),/收尾观察后/)
   for (let round=1;round<=3;round++) {
     record({outputTokens:50})
     await check()
@@ -91,6 +97,33 @@ test('按响应而不是并行工具计数，通用验收后检测停滞，真�
   await call('edit',{file_path:'index.ts'})
   await step(1)
   assert.match(report(),/已变更，待核验；连续无新证据 0 轮/)
+})
+
+test('连续不同探查只在实施任务提醒，多个并行读取按一轮计数',async () => {
+  for (const request of ['优化接口','只读分析如何优化接口','优化生产库']) {
+    const {step,emit,record,call,report} = fixture({autoMemory:false})
+    emit('turn/start',Date.now())
+    await step(1,request)
+    for (let round=1;round<=5;round++) {
+      record({outputTokens:10})
+      for (const file of ['a','b']) await call('pwsh',{command:`cat ${file}${round}`},{content:[{type:'text',text:`${file}${round}`}]})
+      const notice = await step(1)
+      assert.equal(notice.includes('轮探查'),request==='优化接口' && round===5)
+    }
+    assert.match(report(),/连续探查 5 轮/)
+  }
+})
+
+test('查询无匹配不触发失败，断言缺陷单列并阻止收尾',async () => {
+  const {step,emit,call,report} = fixture({autoMemory:false})
+  emit('turn/start',Date.now())
+  await step(1,'开发接口')
+  await call('pwsh',{command:'rg "one|two" src | Select-Object -First 10'},'[exit code: 1]')
+  await call('pwsh',{command:'npm test'},'AssertionError: missing column')
+  await call('pwsh',{command:'npm run build'},{content:[{type:'text',text:'BUILD SUCCESS'}]})
+  await step(1)
+  assert.match(report(),/执行错误 0，查询无结果 1，断言失败 1/)
+  assert.doesNotMatch(report(),/收尾观察后/)
 })
 
 test('纯知识问答跳过专项指引，局部修改不附带构建探测', () => {
@@ -277,11 +310,11 @@ test('同一文档两次复验一致才追加提醒，不影响精调要求', as
   await render('second')
   assert.match(await step(1),/同一文档/)
   assert.equal(await step(1),'')
-  assert.match(report(),/收尾提醒后：.*工具 5 次，输出 123 Token/)
+  assert.match(report(),/收尾观察后：.*工具 1 次，输出 0 Token/)
   await step(2,'对 Word 逐页优化')
   for (let count=0; count<5; count++) await render('item')
   assert.equal(await step(2),'')
-  assert.doesNotMatch(report(),/收尾提醒后/)
+  assert.doesNotMatch(report(),/收尾观察后/)
 })
 
 test('异常提示区分最后一帧，每轮只提醒一次，不拦截修复', async () => {

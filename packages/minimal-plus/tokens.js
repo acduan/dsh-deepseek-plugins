@@ -1,6 +1,7 @@
 import { scriptOf } from './execution.js'
 import { isEdit } from './workflow.js'
 import { purpose } from './progress.js'
+import { budgetOf } from './efficiency.js'
 
 const valid = value => Number.isSafeInteger(value) && value >= 0
 
@@ -66,8 +67,8 @@ export function allocateOutput(clock, message, tokens) {
 
 export function tokenReport(clock) {
   const phases = Object.entries(clock.phases).map(([name,value]) => `${name} ${value}`).join('，')
-  const budget = clock.generationBudget
-  const ratio = budget && !clock.usage.missing && clock.responses ? `，预算使用 ${Math.round(clock.output * 100 / budget)}%` : ''
-  const error = ratio && clock.finished && !clock.outcome && clock.output ? `，绝对百分比误差 ${Math.round(Math.abs(clock.output-budget)*100/clock.output)}%` : ''
+  const {value:budget,source} = budgetOf(clock)
+  const ratio = budget && !clock.usage.missing && clock.responses ? `，${source} ${budget} Token，预算使用 ${Math.round(clock.output * 100 / budget)}%` : ''
+  const error = ratio && clock.generationBudget && clock.finished && !clock.outcome && clock.output ? `，绝对百分比误差 ${Math.round(Math.abs(clock.output-budget)*100/clock.output)}%` : ''
   return `本轮 Token：${usageReport(clock.usage)}${ratio}${error}。\n阶段输出（推断）：${phases}。${clock.benchmark ?? ''}`
 }

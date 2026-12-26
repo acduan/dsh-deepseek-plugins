@@ -10,10 +10,16 @@ function messageText(content) {
   return Array.isArray(content) ? content.filter(part => !part?.type || part.type === 'text').map(part => part?.text).join('') : content
 }
 
+function planStart(text) {
+  return text.slice(0,500).replace(/[＊*]/g,'').trimStart()
+    .replace(/^(?:当前计划|本轮计划|执行计划|计划)[：:]\s*(?:预计)?\s*(?:约)?\s*(?=\d)/,'预计 ')
+    .replace(/^预计(?:用时|耗时)?[：:\s]*约?\s*(?=\d)/,'预计 ')
+}
+
 export function parseEstimate(content) {
   const text = messageText(content)
   if (typeof text !== 'string') return
-  const match = text.slice(0, 100).replace(/[＊*]/g, '').match(/^\s*预计[：:\s]*(\d+(?:\.\d+)?)\s*(秒|分钟?|小时)?\s*[-–—~～至到]\s*(\d+(?:\.\d+)?)\s*(秒|分钟?|小时)/)
+  const match = planStart(text).match(/^预计[：:\s]*(\d+(?:\.\d+)?)\s*(秒|分钟?|小时)?\s*[-–—~～至到]\s*(\d+(?:\.\d+)?)\s*(秒|分钟?|小时)/)
   if (!match) return
   const low = Number(match[1]) * units[match[2] ?? match[4]]
   const high = Number(match[3]) * units[match[4]]
@@ -22,7 +28,7 @@ export function parseEstimate(content) {
 
 function updateBudget(clock, text, time) {
   if (typeof text !== 'string') return
-  const line = text.slice(0, 500).replace(/[＊*]/g,'')
+  const line = planStart(text)
   if ((!clock.strategy || !clock.generationBudget) && /^\s*(?:预计|(?:本轮)?(?:生成|输出)?预算|输出约|模式[：:]|(?:轻量|标准|深入)模式)/.test(line)) {
     readPlan(clock, line.trim().split('\n',3).join('\n'))
   }
@@ -49,7 +55,7 @@ function updateBudget(clock, text, time) {
 const sampleSchema = {
   parse(value) {
     if (!Array.isArray(value) || value.length > limit || !value.every(row => Array.isArray(row) && (
-      (row.length === 2 && row.every(tokens => Number.isSafeInteger(tokens) && tokens > 0)) ||
+      (row.length === 2 && row.every(Number.isSafeInteger) && row[0] >= 0 && row[1] > 0) ||
       (row.length === 3 && row.every(seconds => Number.isFinite(seconds) && seconds > 0 && seconds <= 86400) && row[0] <= row[1])))) throw new Error('无效估算记录')
     return value
   },
@@ -71,15 +77,20 @@ function profileKey(clock, request) {
   const selection = clock.selection
   if (!selection?.model) return
   const kind = clock.singleExample ? 'example' : clock.risky ? 'risk' : /修复|修改|调整/.test(request) ? 'edit' : 'other'
-  const profile = [selection.provider, selection.model, selection.reasoningEffort, clock.category, kind]
+  const profile = [selection.provider, selection.model, selection.reasoningEffort, clock.category, kind,clock.medium,clock.intent,clock.largeWork]
   return 'tokens_' + createHash('sha256').update(JSON.stringify(profile)).digest('hex').slice(0,24)
 }
 
-function benchmark(rows) {
+function typicalOutput(rows) {
   const actual = rows.map(row => row[1]).sort((left,right) => left-right)
-  const median = Math.round((actual[Math.floor((rows.length-1)/2)] + actual[Math.floor(rows.length/2)]) / 2)
-  const error = rows.reduce((sum,[budget,used]) => sum + Math.abs(budget-used)/used,0)
-  return `同模型同类近 ${rows.length} 轮输出中位数 ${median} Token，预算平均绝对百分比误差 ${Math.round(error * 100 / rows.length)}%`
+  return Math.round((actual[Math.floor((rows.length-1)/2)] + actual[Math.floor(rows.length/2)]) / 2)
+}
+
+function benchmark(rows) {
+  const declared = rows.filter(row=>row[0]>0)
+  const error = declared.reduce((sum,[budget,used]) => sum + Math.abs(budget-used)/used,0)
+  const detail = declared.length ? `，模型预算平均绝对百分比误差 ${Math.round(error * 100 / declared.length)}%` : ''
+  return `同模型同类近 ${rows.length} 轮输出中位数 ${typicalOutput(rows)} Token${detail}`
 }
 
 export function createEstimates(ctx) {
@@ -118,11 +129,12 @@ export function createEstimates(ctx) {
     const reason = `${data.reason?.kind ?? data.reason} ${data.status} ${data.stopReason}`
     if (data.error || /error|fail/i.test(reason)) clock.outcome = '执行失败'
     else if (data.cancelled || data.aborted || /cancel|abort|interrupt|user.stop|stopped/i.test(reason)) clock.outcome = '已停止'
-    if (!clock.estimate || !(actual > 0 && actual <= 86400) || clock.outcome) return
+    if (!(actual > 0 && actual <= 86400) || clock.outcome) return
     const { category, estimate } = clock
-    const updates = [[category,[estimate.low,estimate.high,actual]]]
-    if (clock.profile && clock.generationBudget && clock.output > 0 && clock.usage?.missing === 0 && !clock.changedModel) {
-      updates.push([clock.profile,[clock.generationBudget,clock.output]])
+    const updates = estimate ? [[category,[estimate.low,estimate.high,actual]]] : []
+    if (clock.profile && (clock.generationBudget || clock.calls >= 3) && clock.output > 0 && clock.usage?.missing === 0 && !clock.changedModel &&
+      !clock.unresolved && !clock.streak && clock.errors < 3 && !clock.signals?.has('进展停滞') && !clock.signals?.has('收尾停滞')) {
+      updates.push([clock.profile,[clock.generationBudget ?? 0,clock.output]])
     }
     for (const [key,sample] of updates) {
       pending = pending.then(async () => {
@@ -136,11 +148,12 @@ export function createEstimates(ctx) {
   function reminder(clock, request) {
     if (!clock || clock.end != null) return ''
     if (!clock.category && request) {
-      setScope(clock, request)
       clock.category = documentRequest.test(request) ? 'document' : isDevelopment(request) ? 'development' : 'general'
+      setScope(clock, request)
       clock.profile = profileKey(clock,request)
       const samples = history.get(clock.profile)
       if (samples?.length >= 3) {
+        clock.historyBudget = typicalOutput(samples)
         clock.benchmark = benchmark(samples)
         return `${clock.benchmark}。结合实际范围估算，不必用完预算。`
       }

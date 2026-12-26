@@ -1,6 +1,41 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createEstimates, parseEstimate } from '../estimates.js'
+import { budgetOf } from '../efficiency.js'
+import { startMonitor } from '../monitor.js'
+
+test('当前计划前缀、未声明回退、迟到的模型预算与纯问答隔离', () => {
+  const tracker = createEstimates({})
+  const clock = startMonitor(0)
+  tracker.reminder(clock,'绘制 SVG')
+  assert.equal(budgetOf(clock).value,undefined)
+  clock.calls = 1
+  assert.deepEqual(budgetOf(clock),{source:'规则参考',value:20000})
+  tracker.observe(clock,{type:'assistant/message',data:{message:{content:'当前计划：约 3–5 分钟｜轻量模式｜生成预算 4000 Token｜必交项：SVG'}}})
+  assert.deepEqual(budgetOf(clock),{source:'模型',value:4000})
+  assert.deepEqual(clock.estimate,{low:180,high:300})
+})
+
+test('无预算样本能校准同类任务，不混入模型预算误差、停滞样本或不同媒介',async () => {
+  const tracker = createEstimates({})
+  const task = request => {
+    const clock = {...startMonitor(0),selection:{model:'one'},calls:3}
+    tracker.reminder(clock,request)
+    return clock
+  }
+  for (const output of [3300,2600,2500,90000]) {
+    const clock = task('绘制 SVG')
+    clock.output = output
+    clock.end = 5000
+    if (output === 90000) clock.signals = new Set(['进展停滞'])
+    tracker.observe(clock,{type:'turn/end'})
+  }
+  await new Promise(resolve=>setImmediate(resolve))
+  const clock = task('绘制 SVG')
+  assert.deepEqual(budgetOf(clock),{source:'历史参考',value:2600})
+  assert.doesNotMatch(clock.benchmark,/误差/)
+  assert.equal(budgetOf(task('生成 HTML')).source,'规则参考')
+})
 
 test('预算独立于估时，兼容实际模型的自然计划，忽略输入及历史样本', () => {
   for (const field of ['约 8,000 Token','约 8k tokens','约 0.8 万 Token','生成预算 ~8000 Token','输出约 8，000 Token','预算：8000 Token']) {

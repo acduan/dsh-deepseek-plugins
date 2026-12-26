@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Minimal+ Execution Efficiency Guard",
-    "description": "Load custom skills by slash name or let the model select them on demand. Keep the persistent shell and read_image. Monitor progress, time and output budgets by phase. Detect repeated failures by goal, broken checks and stalled delivery. Reuse project memory, environment checks and explicitly requested session replies. Includes scope and bulk-operation checks and retry limits. Commands: /init, /delivery-monitor, /delivery-status, /delivery-benefit.",
+    "description": "Load custom skills on demand. Monitor progress and token budgets with historical or rule-based references. Detect repeated exploration, broken checks and stalled delivery. Review local history and distinguish empty searches, assertions and policy blocks. Commands: /init, /delivery-monitor, /delivery-status, /delivery-benefit, /delivery-review.",
     "detail": "docs/DETAIL.md"
   }
 }

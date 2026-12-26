@@ -34,6 +34,8 @@ export function guidance(request) {
     return '直接定位指定样式或文案，局部改动，核对差异和受影响效果即交付。'
   }
   const selected = []
+  if (/svg|矢量|绘制|多套|多组|批量|多页面|多种风格|\d+\s*[套组]|大屏/i.test(request)) selected.push('先复用源数据与组件，用参数、循环或模板生成重复结构，不手写大段相似内容；修改只传差异。')
+  if (/\/[a-z][a-z0-9-]+\s/i.test(request)) selected.push('已载入的技能不重复读取，仅使用本轮实际提供的工具；技能依赖不可用时说明限制。')
   const dataWork = databaseRequest.test(request) || /迁移|数据同步|主数据|写回|联调|delivery-dev/i.test(request)
   if (dataWork) selected.push(skills[0].content)
   else if (isDevelopment(request) && !visualRequest.test(request)) selected.push('按受影响范围修改；只验证相关路径，必要时扩大回归。')

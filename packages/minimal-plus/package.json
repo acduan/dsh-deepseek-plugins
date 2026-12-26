@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-minimal-plus",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "private": true,
   "type": "module",
   "description": "极简+ · 执行效率守卫：按需加载自定义技能、最短有效路径、自主规划与估时、分阶段 Token 分析、实时监护、项目记忆、环境复用及安全止损",
@@ -28,6 +28,7 @@
     "benefit.js",
     "efficiency.js",
     "progress.js",
+    "review.js",
     "session-output.js",
     "tokens.js",
     "capabilities.js",

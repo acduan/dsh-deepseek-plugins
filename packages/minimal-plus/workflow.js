@@ -177,7 +177,7 @@ export function trackExecution(review, exec, script, output, error, validation, 
 }
 
 export function isEdit(exec, script, signature = script && writeSignature(script)) {
-  return /^(?:write|edit|apply_patch|create_file|fs_write|str_replace)$/.test(exec.name) || signature || /\b(?:writeFile(?:Sync)?\(|Add-Content\b|Set-Content\b|Out-File\b|WriteAll(?:Text|Bytes)\()|(?:^|\s)>>?\s*['"]?[\w./\\-]+\.(?:java|js|ts|vue|sql|py|html?)\b/i.test(script)
+  return /^(?:write|edit|apply_patch|create_file|fs_write|str_replace)$/.test(exec.name) || signature || /\b(?:writeFile(?:Sync)?\(|write_(?:text|bytes)\(|Add-Content\b|Set-Content\b|Out-File\b|WriteAll(?:Text|Bytes|Lines)\()|(?:^|\s)>>?\s*['"]?[\w./\\-]+\.(?:java|js|ts|vue|sql|py|html?|css|svg|json|csv|md)\b/i.test(script)
 }
 
 export function phaseReport(review, clock) {
