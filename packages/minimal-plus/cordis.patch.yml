@@ -18,7 +18,7 @@
         id: minimal-plus
         name: 极简+ · 执行效率守卫
         description: >-
-          保留持久 Shell 与 read_image，支持 /技能名 和模型按需调用自定义技能。按最短有效路径规划和验收，支持估时、生成预算、实时监护与分阶段 Token 分析。
+          深思少步、一步到位：按交付目标组织批次，局部失败只补受影响项。保留持久 Shell、read_image、自定义技能、实时监护与分阶段 Token 分析。
           检测连续探查、重复失败和收尾停滞，提供参考预算与 /delivery-review 历史分析，保留改动范围和批量清理检查。
         order: 6
         plugins:

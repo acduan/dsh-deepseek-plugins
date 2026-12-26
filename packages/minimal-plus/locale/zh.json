@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "极简+ · 执行效率守卫",
-    "description": "支持 /技能名 和模型按需调用自定义技能，保留持久 Shell 与 read_image。模型自主规划，缺少预算时提供参考值；实时监护阶段 Token、连续探查与收尾停滞，区分执行错误、无匹配、断言失败及策略拦截。复用项目记忆、经验和环境能力。支持 /init、/delivery-monitor、/delivery-status、/delivery-benefit、/delivery-review。",
+    "description": "深思少步、一步到位。按依赖规划批次，集中完成关联修改，部分失败只修复受影响项。实时监护模型响应、工具批次、阶段 Token 和交付证据。保留自定义技能、持久 Shell、read_image、项目记忆及安全守卫。支持 /init、/delivery-monitor、/delivery-status、/delivery-benefit、/delivery-review。",
     "detail": "docs/DETAIL.md"
   }
 }

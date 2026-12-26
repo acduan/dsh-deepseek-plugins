@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Minimal+ Execution Efficiency Guard",
-    "description": "Load custom skills on demand. Monitor progress and token budgets with historical or rule-based references. Detect repeated exploration, broken checks and stalled delivery. Review local history and distinguish empty searches, assertions and policy blocks. Commands: /init, /delivery-monitor, /delivery-status, /delivery-benefit, /delivery-review.",
+    "description": "Plan around acceptance criteria, group independent reads and recover only failed work. Monitor response counts, tool batches, verification evidence and token budgets. Includes custom skills, safety checks and local history review. Commands: /init, /delivery-monitor, /delivery-status, /delivery-benefit, /delivery-review.",
     "detail": "docs/DETAIL.md"
   }
 }

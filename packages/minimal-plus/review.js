@@ -103,6 +103,7 @@ function newTurn(id,index,start,preset) {
       if (review.document) documentStep(review,exec,script,output,failed)
     }
     if (type === 'turn/end') {
+      finishProgress(review,clock)
       clock.end = time
       reason = data.reason?.kind ?? data.reason
     }
@@ -111,6 +112,7 @@ function newTurn(id,index,start,preset) {
   function finish() {
     const report = snapshot(clock,review,clock.last)
     return {id,index,start,preset,guard,models:[...models],status:clock.outcome ?? (clock.end ? '已结束' : '未结束'),completed:reason==='completed',last,
+      responseReference:report.responseReference,batches:report.batches,multi:report.multi,partial:report.partial,milestones:report.milestones,repairs:report.repairs,
       budget:report.generationBudget ?? null,reference:report.effectiveBudget, responses:report.responses,calls:report.calls,errors:report.errors,
       empty:report.empty,blocked:report.blocked,defect:report.defect,peak:report.peak,
       output:report.output,missing:report.missing,nonTool:report.nonTool,unpaired:pending.size,
@@ -131,6 +133,7 @@ export function summarize(rows,days,skipped) {
     `极简+ · 近 ${days} 天本机历史（按当前规则回放）`,
     `已结束 ${rows.length} 轮，正常结束 ${count(row=>row.completed)} 轮；跳过异常文件 ${skipped} 个。正常结束不等于验收通过。`,
     `模型响应 ${sum('responses')} 次，工具调用 ${sum('calls')} 次，非工具 ${sum('nonTool')} 秒。`,
+    `工具批次 ${sum('batches')}，多工具 ${sum('multi')}，有变更或核验证据 ${sum('milestones')}，部分异常 ${sum('partial')}，断言失败后修改 ${sum('repairs')}。`,
     `输出 ${sum('output')} Token，缺失 ${sum('missing')} 次，单次峰值 ≥2万的任务 ${count(row=>row.peak>=20000)} 轮。`,
     `有工具调用 ${count(row=>row.calls)} 轮，其中模型预算 ${count(row=>row.calls && row.budget)} 轮，其余使用参考值。`,
     `执行错误 ${sum('errors')}，无匹配 ${sum('empty')}，断言失败 ${sum('defect')}，策略拦截 ${sum('blocked')}。`,

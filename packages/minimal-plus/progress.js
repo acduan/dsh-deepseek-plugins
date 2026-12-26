@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { budgetOf } from './efficiency.js'
+import { budgetOf, responseReference } from './efficiency.js'
 
 const digest = value => createHash('sha256').update(value).digest('hex')
 const verifier = /(?:^|[\s'"/\\_.-])(?:verify|validate|audit|check|preview|inspect|debug|render|compare|assert)(?:[_.-][\w.-]*)?\.(?:[cm]?js|ts|py|ps1|sh)\b/i
@@ -36,6 +36,7 @@ function remember(collection, key, value) {
 }
 
 export function recordProgress(review, task, exec, script, output, error, edit, outcome) {
+  const batch = review.batch ??= {success:0,failed:0}
   if (task.probe) review.probed = true
   if (outcome === 'empty' || outcome === 'blocked') return
   const goals = review.goals ??= new Map()
@@ -45,6 +46,8 @@ export function recordProgress(review, task, exec, script, output, error, edit, 
   review.purpose = task.label
   const mismatch = outcome === 'defect' || task.phase === '验证' && defect.test(output)
   if (error || mismatch) {
+    batch.failed++
+    if (mismatch) batch.defect = true
     review.closingActive = false
     goal.failures++
     goal.broken = task.checking && !mismatch && broken.test(output) ? goal.broken + 1 : 0
@@ -53,6 +56,7 @@ export function recordProgress(review, task, exec, script, output, error, edit, 
     if (!review.problem || goal.broken >= 2 || goal.failures >= review.problem.failures) review.problem = goal
     return
   }
+  batch.success++
   const passed = task.phase === '验证' && evidence.test(output)
   const saved = /^\s*(?:saved|created|exported)[ :]+[^\r\n]+\.\w{1,10}\b/im.test(output)
   const changed = edit && !task.auxiliary || saved && !task.auxiliary
@@ -69,6 +73,7 @@ export function recordProgress(review, task, exec, script, output, error, edit, 
   if (!changed && seen.has(fingerprint)) return
   if (changed) {
     seen.clear()
+    batch.changed = true
     review.hasChange = true
     review.hasEvidence = false
     review.closingActive = false
@@ -77,6 +82,7 @@ export function recordProgress(review, task, exec, script, output, error, edit, 
   }
   remember(seen,fingerprint,true)
   if (passed) {
+    batch.verified = true
     review.hasEvidence = true
     review.passes ??= new Set()
     if (review.passes.size < 32) review.passes.add(task.key)
@@ -87,6 +93,29 @@ export function recordProgress(review, task, exec, script, output, error, edit, 
 export function finishProgress(review, clock) {
   if (!clock || !clock.responses || review.lastResponse === clock.responses) return
   review.lastResponse = clock.responses
+  const batch = review.batch
+  review.batch = undefined
+  review.lastBatch = batch
+  if (batch) {
+    review.batches = (review.batches ?? 0) + 1
+    if (review.stepTools > 1) review.multi = (review.multi ?? 0) + 1
+    if (batch.failed && batch.success) review.partial = (review.partial ?? 0) + 1
+    if (batch.changed || batch.verified) review.milestones = (review.milestones ?? 0) + 1
+    if (batch.changed && review.repairPending) {
+      review.repairs = (review.repairs ?? 0) + 1
+      review.repairPending = false
+    }
+    if (batch.defect) review.repairPending = true
+    else if (batch.verified && !review.defects?.size) review.repairPending = false
+    if (batch.changed && batch.verified) {
+      review.passes?.clear()
+      review.hasEvidence = false
+      review.checks?.clear()
+      review.observations?.clear()
+      review.lastCheck = undefined
+      review.repeatCheck = false
+    }
+  }
   if (review.substantive || !review.probed) review.probeRounds = 0
   else review.probeRounds = (review.probeRounds ?? 0) + 1
   review.probed = review.substantive = false
@@ -99,10 +128,10 @@ export function finishProgress(review, clock) {
 }
 
 export function checkClosing(review,clock) {
-  const eligible = !clock?.risky && !clock?.readOnly && !clock?.streak && !review.defects?.size && !review.failedCheck && !review.fineTune && !review.detailedVisual
+  const eligible = !clock?.risky && !clock?.readOnly && !clock?.streak && !review.lastBatch?.failed && !review.defects?.size && !review.failedCheck && !review.fineTune && !review.detailedVisual
   const document = review.document && review.target && review.revision?.rendered && /一致|无缺失/.test(review.revision.check)
   const visual = review.visual && review.layoutChecked && review.imagesSinceEdit
-  const checked = review.hasChange && review.hasEvidence && (review.passes?.size >= 2 || visual)
+  const checked = review.hasChange && review.hasEvidence && (review.visual ? visual : review.passes?.size >= 2)
   return Boolean(eligible && (review.document ? document : checked))
 }
 
@@ -128,16 +157,28 @@ export function progressHint(review, clock) {
     signals.add('切换路径')
     return '同一目标多次失败。不要只改命令重试；换用已有工具或更简单的路径，保留必要验收并报告未解决的阻碍。'
   }
+  const batch = review.lastBatch
+  if (batch?.success && batch.failed && !clock.risky) {
+    const notice = hint('局部恢复',`上批 ${batch.success} 项执行成功、${batch.failed} 项异常。保留仍有效的结果，只定位失败项和受影响的依赖；不要整批重做。`)
+    if (notice) return notice
+  }
   if (review.fineTune || review.detailedVisual || clock.risky || clock.detailed) return ''
   const idle = review.idle ?? 0
   const limit = !clock.usage.missing && budgetOf(clock).value
-  if (clock.implement && !review.closingActive && review.probeRounds >= switchAt) {
-    const notice = hint('连续探查',`连续 ${review.probeRounds} 轮探查，尚未看到新变更或验收证据。已有定位就开始实施；仍有阻碍时只查缺少的信息。`)
+  const reference = responseReference(clock)
+  const complex = clock.largeWork || clock.strategy === '深入'
+  const probing = review.probeRounds >= (complex ? 8 : switchAt)
+  if (clock.implement && !review.closingActive && probing && (!complex || idle || review.stalled || clock.responses >= reference)) {
+    const notice = hint('连续探查',`连续 ${review.probeRounds} 轮探查。依赖尚不明确就继续核实；只合并相互独立的同权限读取，定位后按阶段集中实施。`)
     if (notice) return notice
   }
   if (review.closingActive && idle && (idle >= warn || limit && clock.output - review.closingOutput >= limit * 0.2)) {
     if (idle >= switchAt) return hint('收尾复查','多轮操作没有新增证据。停止重复检查，只处理明确缺陷或未满足的必交项，如实列出未验证部分。')
     return hint('收尾停滞','收尾后未见新增证据。停止非必要复核；只补缺项，有真实问题则修复，否则交付并说明未验证项。')
+  }
+  if (reference && clock.responses >= reference && idle >= 2 && !clock.readOnly && !review.closingActive && !batch?.failed) {
+    const notice = hint('响应复盘',`已响应 ${clock.responses} 次，近 ${idle} 轮未见新证据。对照必交项找出阻碍，能复用的不要重做，必要核验不能省略。`)
+    if (notice) return notice
   }
   if (idle >= switchAt || idle >= 2 && limit && clock.output >= 1.5 * limit) {
     return hint('进展停滞',`连续 ${idle} 轮工具操作未见新成果。切换实现路径，避免重复生成辅助脚本，优先完成缺少的必交项。`)

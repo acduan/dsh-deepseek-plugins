@@ -69,7 +69,10 @@ export function apply(ctx, config = {}) {
     if (event.type === 'turn/start') timing.set(session, startMonitor(event.time ?? Date.now()))
     if (timing.has(session)) timing.get(session).last = event.time ?? Date.now()
     const clock = timing.get(session)
-    if (event.type === 'turn/end' && clock) clock.end ??= clock.last
+    if (event.type === 'turn/end' && clock) {
+      clock.end ??= clock.last
+      if (clock.review) finishProgress(clock.review,clock)
+    }
     if (event.type === 'assistant/message') {
       const counts = usage.get(session) ?? newUsage()
       if (!recordUsage(counts,event)) return
@@ -94,6 +97,7 @@ export function apply(ctx, config = {}) {
     }
     const review = reviews.get(agent)
     const clock = timing.get(agent.session)
+    if (clock) clock.review = review
     if (request && review.closingActive) {
       review.closingActive = false
       review.closing = undefined
@@ -130,7 +134,7 @@ export function apply(ctx, config = {}) {
       text = '同一目标用相同方式写入已失败两次。先检查路径、编码及写入结果，修正原因后只重试必要部分，避免重复传输整个脚本。'
     } else if (enforce && review.longFailure && !review.longWarned && !request) {
       review.longWarned = true
-      text = '长脚本执行失败。先检查目标路径、文件大小和首个错误；已写入则局部修补，未写入则分段写入并核对，避免整段重发。'
+      text = '长脚本执行失败。先确认目标及已生效的部分，定位首个错误后局部修补。仅在确有传输限制时分段，避免重发整份内容。'
     } else if (enforce && review.repeated && !review.warned && !request) {
       review.warned = true
       text = '相同位置和异常已出现两次。先核对最后一帧的输入与预期结构，确认修复实际生效后再运行，不要原样重试。'
@@ -308,7 +312,8 @@ export function apply(ctx, config = {}) {
         const live = read(agent)
         const monitor = clock ? `\n监护：${live.phase}，工具 ${live.tools} 秒，非工具 ${live.nonTool} 秒，模型响应 ${live.responses} 次、${live.modelSeconds} 秒，响应均速 ${live.rate ?? '—'} Token/s，布局检查 ${live.layouts} 次，查看预览 ${live.images} 次。\n输出峰值 ${live.peak} Token，生成预算 ${live.generationBudget ?? '未声明'}。效率提示：${live.signals.join('、') || '无'}。` : ''
         const ledger = clock ? `\n${tokenReport(clock)}\n目标：${live.purpose}，${live.delivery}；连续无新证据 ${live.idle} 轮，同目标失败 ${live.failures} 次，降级建议 ${live.fallbacks} 次。\n连续探查 ${live.probes} 轮；本轮执行错误 ${live.errors}，查询无结果 ${live.empty}，断言失败 ${live.defect}，策略拦截 ${live.blocked}。` : ''
-        return { kind: 'success', text: `极简+ · ${enforce ? '拦截' : '观察'}｜工具 ${stats.calls}，错误 ${stats.errors}，规则命中 ${stats.hits}。${tokens}${last}${progress}${stage}${tail}${estimates.report(clock)}${monitor}${ledger}\n项目记忆：${memory.status(agent)}` }
+        const batches = clock ? `\n响应参考 ${live.responseReference ?? '—'} 次（非上限）；工具批次 ${live.batches}，多工具 ${live.multi}，有变更或核验证据 ${live.milestones}，部分异常 ${live.partial}，断言失败后修改 ${live.repairs}。` : ''
+        return { kind: 'success', text: `极简+ · ${enforce ? '拦截' : '观察'}｜工具 ${stats.calls}，错误 ${stats.errors}，规则命中 ${stats.hits}。${tokens}${last}${progress}${stage}${tail}${estimates.report(clock)}${monitor}${ledger}${batches}\n项目记忆：${memory.status(agent)}` }
       },
     }), 'delivery-guard:status')
   })

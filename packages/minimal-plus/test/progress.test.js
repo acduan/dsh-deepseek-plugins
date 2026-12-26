@@ -8,6 +8,24 @@ import { sessionOutput } from '../session-output.js'
 import { allocateOutput } from '../tokens.js'
 import { startMonitor } from '../monitor.js'
 import { progressHint } from '../progress.js'
+import { responseReference } from '../efficiency.js'
+
+test('响应参考随任务变化，只在超过参考且缺少进展时提示一次复盘',()=>{
+  const clock = startMonitor(0)
+  assert.equal(responseReference(clock),undefined)
+  clock.calls = 5
+  assert.equal(responseReference(clock),15)
+  clock.strategy = '轻量'
+  assert.equal(responseReference(clock),8)
+  clock.responses = 8
+  assert.equal(progressHint({idle:0},clock),'')
+  assert.match(progressHint({idle:2},clock),/已响应 8 次/)
+  assert.doesNotMatch(progressHint({idle:2},clock),/已响应/)
+  clock.largeWork = true
+  assert.equal(responseReference(clock),30)
+  assert.equal(progressHint({idle:0,probeRounds:9},{...clock,implement:true}),'')
+  assert.equal(progressHint({idle:10},{...clock,risky:true}),'')
+})
 
 test('识别提取、制作和跨格式核验脚本，整轮输出守恒', () => {
   const clock = startMonitor(0)

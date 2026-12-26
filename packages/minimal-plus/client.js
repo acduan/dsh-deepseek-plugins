@@ -111,6 +111,8 @@ window.__ModuleLoader__.load({
           ...Object.entries(data.phases ?? {}).map(([stage,tokens]) => [`${stage}输出 · 推断`,tokens.toLocaleString()]),
           ['工具调用 / 失败', `${data.calls} / ${data.errors}`], ['工具用时', duration(data.tools)],
           ['操作目的',data.purpose ?? '—'], ['交付证据',data.delivery ?? '—'],
+          ['响应参考 · 非上限',data.responseReference ?? '—'], ['工具批次 / 多工具',`${data.batches ?? 0} / ${data.multi ?? 0}`],
+          ['变更或核验 / 部分异常',`${data.milestones ?? 0} / ${data.partial ?? 0}`], ['断言失败后修改',`${data.repairs ?? 0} 批`],
           ['连续探查 / 无匹配',`${data.probes ?? 0} / ${data.empty ?? 0}`], ['断言失败 / 拦截',`${data.defect ?? 0} / ${data.blocked ?? 0}`],
           ['无新证据 / 同目标失败',`${data.idle ?? 0} / ${data.failures ?? 0}`], ['降级建议',`${data.fallbacks ?? 0} 次`],
           ['首次响应结束', duration(data.firstResponse)], ['开发验证', `${data.validations} 次`],

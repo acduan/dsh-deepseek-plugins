@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { registerPanel } from './feedback.js'
 import { allocateOutput, newUsage, recordUsage } from './tokens.js'
-import { budgetOf } from './efficiency.js'
+import { budgetOf, responseReference } from './efficiency.js'
 
 export function startMonitor(start) {
   return {start, calls:0, errors:0, streak:0, busy:0, toolMs:0, output:0, samples:0, responseMs:0, responses:0, modelMs:0, peak:0,
@@ -58,6 +58,8 @@ export function snapshot(clock, review, now = Date.now()) {
   const category = {development:'开发',document:'文档',general:'通用'}[clock.category]
   const reference = budgetOf(clock)
   return {phase, category, elapsed, tools, rate, risk, remaining, initial:clock.estimate, target,
+    responseReference:responseReference(clock),batches:review?.batches ?? 0,multi:review?.multi ?? 0,
+    partial:review?.partial ?? 0,milestones:review?.milestones ?? 0,repairs:review?.repairs ?? 0,
     budgetSource:reference.source, effectiveBudget:reference.value, empty:clock.empty,blocked:clock.blocked,defect:clock.defect,probes:review?.probeRounds ?? 0,
     purpose:review?.purpose ?? '待识别', idle:review?.idle ?? 0, failures:review?.goal?.failures ?? 0, fallbacks:review?.fallbacks ?? 0,
     delivery:review?.defects?.size || review?.failedCheck ? '核验未通过' : review?.hasEvidence ? '已有部分验收证据' : review?.hasChange ? '已变更，待核验' : '待确认',
