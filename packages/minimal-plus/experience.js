@@ -121,6 +121,10 @@ export function hints(keys, request) {
   const formats = [['xlsx',/excel|xlsx/i],['pptx',/ppt|演示稿|幻灯片/i],['docx',/\b(?:docx|word)\b/i],['preview',/\bpdf\b/i]]
   const target = request.split(/转为|转换成|转成|整理成|导出为|生成|输出为/).at(-1)
   const explicit = new Set(formats.filter(([,pattern]) => pattern.test(target)).map(([key]) => key))
+  if (explicit.size === 1 && explicit.has('docx') && keys.has('docx') && keys.has('preview') && (keys.has('wps') || keys.has('wordCom'))) {
+    const exporter = keys.has('wordCom') && (!keys.has('wps') || /Word\.Application/i.test(request)) ? 'Word.Application COM' : 'WPS'
+    return `候选路径：确认依赖可用，python-docx 制作并回读核对源内容。\n${exporter} 导出非空 PDF。\nPyMuPDF 分页预览，检查最终版分页、截断和重叠；步骤失败时仅替换失效环节并复验。`
+  }
   const lower = request.toLowerCase()
   const named = new Set(lessons.filter(([key]) => lower.includes(key.toLowerCase())).map(([, , topic]) => topic))
   const priority = (key, pattern, topic) => {

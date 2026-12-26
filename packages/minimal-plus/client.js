@@ -97,7 +97,7 @@ window.__ModuleLoader__.load({
         const percent = budget && !data.missing ? Math.round(data.output * 100 / budget) : null
         find('#budget').textContent = data.missing ? '输出用量缺失，仅显示已上报部分' : percent == null ? '未声明生成预算' : `${data.budgetSource ?? '模型'}预算已用 ${percent}% · ${budget.toLocaleString()} Token`
         find('progress').style.display = percent == null ? 'none' : 'block'
-        find('#signals').textContent = data.signals?.length ? `本轮提示：${data.signals.join('、')}` : ''
+        find('#signals').textContent = data.signals?.length ? `后台诊断：${data.signals.join('、')}` : ''
         find('progress').value = percent ?? 0
         const values = [
           ['已用时间', duration(data.elapsed)], ['剩余预算', data.remaining?.map(duration).join('–') ?? '—'],

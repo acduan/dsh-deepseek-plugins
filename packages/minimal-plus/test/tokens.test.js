@@ -3,7 +3,7 @@ import test from 'node:test'
 import { capabilityHint, rememberCapabilities } from '../capabilities.js'
 import { startMonitor, observeResponse } from '../monitor.js'
 import { tokenReport, newUsage, recordUsage, usageReport } from '../tokens.js'
-import { efficiencyHint } from '../efficiency.js'
+import { recordEfficiency } from '../efficiency.js'
 import { createEstimates } from '../estimates.js'
 
 test('宿主总量优先，缓存及推理不重复相加，消息去重，缺总量标估算', () => {
@@ -28,12 +28,15 @@ test('按响应中的实际工具分配阶段，准备异常只报一次，预�
     if (command) clock.calls++
   }
   emit('node --version',3000)
-  assert.match(efficiencyHint(clock,{}),/准备阶段/)
-  assert.equal(efficiencyHint(clock,{}),'')
+  recordEfficiency(clock,{})
+  recordEfficiency(clock,{})
+  assert.deepEqual([...clock.signals],['准备偏重'])
   emit('Set-Content app.html page',11000)
-  assert.match(efficiencyHint(clock,{}),/制作阶段/)
+  recordEfficiency(clock,{})
+  assert.ok(clock.signals.has('生成偏重'))
   emit('node audit.mjs',9000)
-  assert.match(efficiencyHint(clock,{}),/验收投入/)
+  recordEfficiency(clock,{})
+  assert.ok(clock.signals.has('验证偏重'))
   emit('',2000)
   assert.deepEqual(clock.phases,{准备:3000,生成:11000,验证:9000,收尾:2000})
   clock.finished = true

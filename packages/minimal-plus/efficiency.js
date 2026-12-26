@@ -16,10 +16,14 @@ export function setScope(clock, request) {
 }
 
 export function budgetOf(clock) {
-  if (clock.generationBudget) return {value:clock.generationBudget,source:'模型'}
+  const history = !clock.changedModel && clock.historyBudget
+  if (clock.generationBudget) {
+    if (history && clock.generationBudget * 2 < history) return {value:history,source:'历史校准'}
+    return {value:clock.generationBudget,source:'模型'}
+  }
   if (!clock.calls) return {}
   const typical = clock.strategy === '深入' || clock.largeWork || clock.risky ? 30000 : clock.strategy === '轻量' ? 10000 : clock.singleExample ? 15000 : 20000
-  if (clock.historyBudget && !clock.changedModel) return {value:Math.max(2000,Math.min(typical,clock.historyBudget)),source:'历史参考'}
+  if (history) return {value:Math.max(2000,history),source:'历史参考'}
   return {value:typical,source:'规则参考'}
 }
 
@@ -62,38 +66,25 @@ export function trackProbe(review, exec, script, output) {
   if (count >= 3) review.stalled = true
 }
 
-export function efficiencyHint(clock, review) {
-  if (!clock || clock.end != null) return ''
-  const sent = clock.signals ??= new Set()
-  const hints = []
-  function add(label, text) {
-    if (sent.has(label) || hints.length >= 2) return
-    sent.add(label)
-    hints.push(text)
-  }
-  if (clock.risky && clock.strategy === '轻量') add('风险核对','涉及高风险操作，核实授权、影响范围与恢复方案，不能以轻量为由省略。')
+export function recordEfficiency(clock, review) {
+  if (!clock || clock.end != null) return
+  const signals = clock.signals ??= new Set()
+  if (clock.risky && clock.strategy === '轻量') signals.add('风险核对')
   const evidence = review.checks?.size || (review.layoutChecked && review.imagesSinceEdit) || (review.revision?.rendered && /一致|无缺失/.test(review.revision.check))
-  if (evidence && !review.failedCheck && !review.defects?.size && !clock.streak && !review.fineTune && !review.detailedVisual && !clock.risky && !sent.has('核对交付')) {
-    add('核对交付','合并核对已有证据，单次构建或预览不能证明全部通过。仅补未覆盖项，全部满足即交付。')
-    return hints.join('\n')
-  }
-  if (review.splitReads && !clock.risky && clock.strategy !== '深入') add('合并探查','已分轮只读探查。信息够用就直接实施；剩余独立同权限读取同轮发出，有依赖则分开。')
-  if (clock.extensions?.length) add('范围核对',`计划中的${clock.extensions.join('、')}未在原需求中明确提出。只保留必需部分，不扩展业务功能。`)
+  if (evidence && !review.failedCheck && !review.defects?.size && !clock.streak) signals.add('已有核验证据')
+  if (review.splitReads && !clock.risky && clock.strategy !== '深入') signals.add('分轮探查')
+  if (clock.extensions?.length) signals.add('范围核对')
+  if (review.stalled) signals.add('重复探查')
+  if (review.samePreview) signals.add('预览复查')
   const threshold = clock.strategy === '深入' ? 30000 : clock.singleExample || clock.strategy === '轻量' ? 10000 : 20000
   const limit = budgetOf(clock).value
   const phases = clock.phases
-  if (limit && phases && !clock.usage.missing) {
-    if (!clock.readOnly && !clock.risky && !phases.生成 && phases.准备 >= Math.max(2000,limit * 0.25)) add('准备偏重',`准备阶段输出 ${phases.准备} Token。跳过重复探测，条件具备即制作首个必交项。`)
-    if (phases.生成 >= limit && clock.lastPhase === '生成' && clock.calls) add('生成偏重','制作阶段已达到整轮参考预算。保留已完成的产物，只做必要局部修改。')
-    if (phases.验证 >= Math.max(3000,limit * 0.4) && phases.验证 > clock.output * 0.35) add('验证偏重','验收投入较高。复用已通过证据，仅复验改动处和未覆盖风险。')
-    if (phases.收尾 >= Math.max(1000,limit * 0.15) && clock.calls) add('收尾偏重','只交付结果与尚未覆盖的明确风险，不追加总结或新功能。')
+  const diagnosing = !clock.risky && !review.detailedVisual && !review.fineTune && !clock.detailed && !review.failedCheck && !review.defects?.size && !clock.streak && review.idle !== 0
+  if (diagnosing && limit && phases && !clock.usage.missing) {
+    if (!clock.readOnly && !phases.生成 && phases.准备 >= Math.max(2000,limit * 0.25)) signals.add('准备偏重')
+    if (phases.生成 >= limit && clock.lastPhase === '生成' && clock.calls) signals.add('生成偏重')
+    if (phases.验证 >= Math.max(3000,limit * 0.4) && phases.验证 > clock.output * 0.35) signals.add('验证偏重')
+    if (phases.收尾 >= Math.max(1000,limit * 0.15) && clock.calls) signals.add('收尾偏重')
   }
-  if (!sent.has('生成偏重') && (clock.peak >= threshold || (limit && !clock.usage.missing && clock.output >= limit))) {
-    add('生成量偏高',`单次峰值 ${clock.peak}，累计输出 ${clock.output} Token${limit ? `，参考预算 ${limit}` : ''}。复用已有内容，仅补必交项和必要验证，避免重发全文。`)
-  }
-  if (review.stalled) add('重复探查','同一探查已三次返回相同内容。复用结果，转向尚未解决的具体问题。')
-  if (!sent.has('核对交付') && !review.detailedVisual && !review.fineTune && (review.samePreview || (review.imagesSinceEdit >= 3 && (clock.singleExample || clock.strategy === '轻量')))) {
-    add('预览复查', '当前版本已有多次预览。合并核对未覆盖项，除非有缺陷、变化或明确要求，不重复看图。')
-  }
-  return hints.join('\n')
+  if (diagnosing && (clock.peak >= threshold || (limit && !clock.usage.missing && clock.output >= limit))) signals.add('生成量偏高')
 }

@@ -198,7 +198,7 @@ export function registerMemory(ctx, config) {
         const selected = record && hints(record.keys, request)
         if (selected) {
           state.supplied = selected.split('\n').length
-          const text = `<system-reminder>已选取本项目相关经验，不必重复读取经验文件。直接尝试下列方法，失败再探测。历史经验不是本轮验收结论：\n${selected}</system-reminder>`
+          const text = `<system-reminder>已选取本项目相关经验，不必重复读取经验文件。核对当前输入、依赖和版本，条件变化时重新确认适用性。历史经验不是本轮验收结论：\n${selected}</system-reminder>`
           return {...decision, messages:[...(decision.messages ?? messages), {id:randomUUID(),role:'user',source:{kind:'focus-guard'},content:[{type:'text',text}]}]}
         }
       }

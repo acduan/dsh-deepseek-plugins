@@ -155,10 +155,8 @@ export function createEstimates(ctx) {
       if (samples?.length >= 3) {
         clock.historyBudget = typicalOutput(samples)
         clock.benchmark = benchmark(samples)
-        return `${clock.benchmark}。结合实际范围估算，不必用完预算。`
+        return clock.benchmark
       }
-      const rows = history.get(clock.category)
-      if (rows?.length >= 3) return `${categories[clock.category]}类${summary(rows)}。仅作校准参考，按本轮复杂度独立估时。`
     }
     return ''
   }

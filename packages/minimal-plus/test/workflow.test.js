@@ -4,23 +4,23 @@ import { documentStep, phaseReport, trackExecution } from '../workflow.js'
 import { collectEvidence } from '../experience.js'
 
 test('跨调用跟踪同一版本，重存失效，预览不能替代核验', () => {
-  const review = {renders:0,reminded:true}
+  const review = {renders:0}
   const step = (command,output='') => documentStep(review,{},command,output,false)
   step('build','saved: work/file.docx 42905')
   step('verify','required_checked 93 missing 0')
   step('ExportAsFixedFormat')
   step('ExportAsFixedFormat')
-  assert.equal(review.rounds,1)
+  assert.equal(review.renders,2)
   assert.match(review.stage,/必备项无缺失，已调用预览/)
   step('build','saved: work/file.docx 42906')
   assert.equal(review.stage,'已生成，待核对')
   step("verify 'other/file.docx'",'body_equal=True')
   assert.equal(review.stage,'已生成，待核对')
   step('ExportAsFixedFormat')
-  assert.equal(review.rounds,2)
+  assert.equal(review.renders,3)
   assert.doesNotMatch(review.stage,/一致/)
   step('verify','required_checked 93 missing 1')
-  assert.equal(review.rounds,0)
+  assert.equal(review.revision.check,'核对未通过')
   assert.match(review.stage,/未通过/)
 })
 

@@ -22,12 +22,13 @@ export function purpose(exec, script, edit) {
   const test = !edit && tests.exec(script)?.[0]
   const composing = script.length > 1000 && /(?:=\s*[`'"]|@['"]\r?\n)\s*(?:<\?xml[^>]*>\s*)?<(?:svg|html|!doctype html)\b/i.test(script)
   const phase = extracting ? '准备' : render || checking || test ? '验证' : edit || composing ? '生成' : /^(?:Remove-Item|rm)\s/i.test(script.trim()) ? '收尾' : '准备'
-  const probe = phase === '准备' && (exec.name === 'read' || /(?:^|[;\s|])(?:Get-Content|Get-ChildItem|Get-Command|Select-String|Get-Item|Test-Path|cat|ls|dir|rg|grep|head|tail|git\s+(?:status|diff|grep))\s/i.test(script+' '))
+  const probe = phase === '准备' && (exec.name === 'read' || exec.name === 'glob' || /(?:^|[;\s|])(?:Get-Content|Get-ChildItem|Get-Command|Select-String|Get-Item|Test-Path|cat|ls|dir|rg|grep|head|tail|git\s+(?:status|diff|grep))\s/i.test(script+' '))
   const label = extracting ? '提取资料' : render ? '预览' : checking ? '内容核验' : test ? '构建或测试' : probe ? '探查' : phase
   const scriptTarget = source.match(/[\w./\\-]+\.(?:py|[cm]?js|ts|ps1|sh)\b/i)?.[0]
   const subject = session || target || test || scriptTarget || (probe ? digest(script.trim()) : exec.name)
-  const scope = JSON.stringify([args.cwd,args.workdir,args.env,label,subject])
-  return {phase,label,probe,key:digest(scope),scriptId:scriptTarget && digest(scriptTarget),auxiliary:Boolean(extracting || checking || render),checking,render}
+  const key = digest(JSON.stringify([args.cwd,args.workdir,args.env,label,subject]))
+  const checkKey = phase === '验证' ? digest(JSON.stringify([key,exec.name,script.trim(),file])) : key
+  return {phase,label,probe,key,checkKey,scriptId:scriptTarget && digest(scriptTarget),auxiliary:Boolean(extracting || checking || render),checking,render}
 }
 
 function remember(collection, key, value) {
@@ -35,7 +36,39 @@ function remember(collection, key, value) {
   if (collection.size > 64) collection.delete(collection.keys().next().value)
 }
 
+function observeLookup(review,exec,script,output) {
+  const args = exec.arguments ?? {}
+  if (args.env || args.cwd || args.workdir || args.offset != null || args.limit != null || !output.trim()) return
+  const listing = /^(?:ls|dir|Get-ChildItem)(?:\s+-(?:Force|Name))*$/i.test(script.trim())
+  const glob = exec.name === 'glob' && !args.path && /^[\w.*{},-]+$/.test(args.pattern ?? '')
+  if (listing || glob) {
+    if (listing && review.globbed || glob && review.listed) {
+      review.overlaps = (review.overlaps ?? 0) + 1
+    }
+    if (listing) review.listed = true
+    else review.globbed = true
+  }
+  const match = /^(cat|Get-Content|Test-Path)\s+(?:-LiteralPath\s+)?([\w./-]+)$/i.exec(script.trim())
+  const read = exec.name === 'read' || match && !/^Test-Path$/i.test(match[1])
+  const target = match?.[2] ?? (exec.name === 'read' ? args.file_path ?? args.path : exec.name === 'glob' && !args.path ? args.pattern : '')
+  if (!target || !/^[\w./-]+$/.test(target) || target.startsWith('-')) return
+  const name = target.replace(/^\.\//,'')
+  const lookups = review.lookups ??= new Map()
+  const method = match?.[1].toLowerCase() ?? exec.name
+  const key = digest(JSON.stringify([name,read ? output.trimEnd() : 'exists']))
+  if (!read && !(exec.name === 'glob' ? output.trim() === name : /^true$/i.test(output.trim()))) return
+  if (lookups.has(key) && lookups.get(key) !== method) {
+    review.overlaps = (review.overlaps ?? 0) + 1
+  }
+  remember(lookups,key,method)
+  if (read) remember(lookups,digest(JSON.stringify([name,'exists'])),method)
+}
+
 export function recordProgress(review, task, exec, script, output, error, edit, outcome) {
+  if (edit || !task.probe || error || /[;&|\r\n]/.test(script)) {
+    review.lookups?.clear()
+    review.globbed = review.listed = false
+  } else if (!error && outcome !== 'empty') observeLookup(review,exec,script,output)
   if (task.probe) review.probed = true
   if (outcome === 'empty' || outcome === 'blocked') return
   const goals = review.goals ??= new Map()
@@ -44,12 +77,28 @@ export function recordProgress(review, task, exec, script, output, error, edit, 
   review.goal = goal
   review.purpose = task.label
   const mismatch = outcome === 'defect' || task.phase === '验证' && defect.test(output)
+  if (edit && !task.auxiliary) {
+    review.observations?.clear()
+    review.passes?.clear()
+    review.hasEvidence = review.closingActive = false
+    review.revision = review.closing = undefined
+    review.failuresSeen?.clear()
+  }
   if (error || mismatch) {
+    const failures = review.failuresSeen ??= new Map()
+    const reason = digest(JSON.stringify([task.key,script,output.slice(-1024)]))
+    if (failures.has(reason)) review.repeatFailures = (review.repeatFailures ?? 0) + 1
+    remember(failures,reason,true)
     review.closingActive = false
     goal.failures++
     goal.broken = task.checking && !mismatch && broken.test(output) ? goal.broken + 1 : 0
     if (mismatch) review.defects ??= new Set()
-    if (mismatch && review.defects.size < 64) review.defects.add(task.key)
+    if (mismatch && review.defects.size < 64) review.defects.add(task.checkKey)
+    if (task.phase === '验证') {
+      review.passes?.delete(task.checkKey)
+      review.hasEvidence = Boolean(review.passes?.size)
+      review.observations?.clear()
+    }
     if (!review.problem || goal.broken >= 2 || goal.failures >= review.problem.failures) review.problem = goal
     return
   }
@@ -60,13 +109,17 @@ export function recordProgress(review, task, exec, script, output, error, edit, 
   const inspection = task.phase === '验证' && !edit && output.trim() && !/^\[exit code: 0\]$/i.test(output.trim())
   if (!changed && !passed && !read && !inspection && !(task.render && !edit)) return
   if (changed || passed) review.substantive = true
-  if (passed) review.defects?.delete(task.key)
+  if (passed) review.defects?.delete(task.checkKey)
   goals.delete(task.key)
   if (review.problem === goal) review.problem = undefined
   review.goal = undefined
   const seen = review.observations ??= new Map()
-  const fingerprint = digest(JSON.stringify([task.key,exec.name,changed ? exec.arguments : output,exec.arguments?.file_path]))
-  if (!changed && seen.has(fingerprint)) return
+  const fingerprint = digest(JSON.stringify([task.key,exec.name,exec.arguments,output]))
+  if (!changed && seen.has(fingerprint)) {
+    if (task.probe) review.repeatProbes = (review.repeatProbes ?? 0) + 1
+    if (passed) review.repeatPasses = (review.repeatPasses ?? 0) + 1
+    return
+  }
   if (changed) {
     seen.clear()
     review.hasChange = true
@@ -79,7 +132,7 @@ export function recordProgress(review, task, exec, script, output, error, edit, 
   if (passed) {
     review.hasEvidence = true
     review.passes ??= new Set()
-    if (review.passes.size < 32) review.passes.add(task.key)
+    if (review.passes.size < 32) review.passes.add(task.checkKey)
   }
   review.advanced = true
 }
@@ -96,6 +149,15 @@ export function finishProgress(review, clock) {
     review.idle = (review.idle ?? 0) + 1
   }
   review.advanced = false
+  const signals = clock.signals ??= new Set()
+  if (review.overlaps) signals.add('跨工具探查')
+  if (review.fineTune || review.detailedVisual || clock.risky || clock.detailed || !review.idle) return
+  const [warn,stall] = clock.strategy === '深入' ? [5,8] : clock.strategy === '轻量' ? [2,3] : [3,5]
+  const limit = !clock.usage.missing && budgetOf(clock).value
+  if (clock.implement && !review.closingActive && review.probeRounds >= stall) signals.add('连续探查')
+  if (review.closingActive && (review.idle >= warn || limit && clock.output - review.closingOutput >= limit * 0.2)) signals.add('收尾停滞')
+  if (review.idle >= stall || review.idle >= 2 && limit && clock.output >= 1.5 * limit) signals.add('进展停滞')
+  else if (review.idle >= warn) signals.add('进展核对')
 }
 
 export function checkClosing(review,clock) {
@@ -108,13 +170,7 @@ export function checkClosing(review,clock) {
 
 export function progressHint(review, clock) {
   if (!clock || clock.end != null) return ''
-  const [warn,switchAt] = clock.strategy === '深入' ? [5,8] : clock.strategy === '轻量' ? [2,3] : [3,5]
   const signals = clock.signals ??= new Set()
-  function hint(label,text) {
-    if (signals.has(label)) return ''
-    signals.add(label)
-    return text
-  }
   const goal = review.problem
   review.problem = undefined
   if (goal?.broken >= (clock.strategy === '深入' ? 3 : 2) && !goal.advised) {
@@ -128,20 +184,5 @@ export function progressHint(review, clock) {
     signals.add('切换路径')
     return '同一目标多次失败。不要只改命令重试；换用已有工具或更简单的路径，保留必要验收并报告未解决的阻碍。'
   }
-  if (review.fineTune || review.detailedVisual || clock.risky || clock.detailed) return ''
-  const idle = review.idle ?? 0
-  const limit = !clock.usage.missing && budgetOf(clock).value
-  if (clock.implement && !review.closingActive && review.probeRounds >= switchAt) {
-    const notice = hint('连续探查',`连续 ${review.probeRounds} 轮探查，尚未看到新变更或验收证据。已有定位就开始实施；仍有阻碍时只查缺少的信息。`)
-    if (notice) return notice
-  }
-  if (review.closingActive && idle && (idle >= warn || limit && clock.output - review.closingOutput >= limit * 0.2)) {
-    if (idle >= switchAt) return hint('收尾复查','多轮操作没有新增证据。停止重复检查，只处理明确缺陷或未满足的必交项，如实列出未验证部分。')
-    return hint('收尾停滞','收尾后未见新增证据。停止非必要复核；只补缺项，有真实问题则修复，否则交付并说明未验证项。')
-  }
-  if (idle >= switchAt || idle >= 2 && limit && clock.output >= 1.5 * limit) {
-    return hint('进展停滞',`连续 ${idle} 轮工具操作未见新成果。切换实现路径，避免重复生成辅助脚本，优先完成缺少的必交项。`)
-  }
-  if (idle >= warn) return hint('进展核对',`连续 ${idle} 轮未见新成果。复用已有结果，下一步直接解决阻碍或补齐验收证据。`)
   return ''
 }

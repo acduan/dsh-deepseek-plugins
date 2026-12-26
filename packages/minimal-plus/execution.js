@@ -33,7 +33,7 @@ export function classifyResult(result, text, script, executable) {
   const clean = text.trim()
   if ((clean === '[exit code: 1]' || !clean && codes.includes(1)) && codes.every(code=>code===1) && simpleSearch(script)) return 'empty'
   if (!executionFailed(result,text,executable)) return 'success'
-  if (executable && /\b(?:Assertion(?:Failed)?Error:|[1-9]\d* failed\b|Tests run:.*\b(?:Failures|Errors):\s*[1-9])/im.test(text)) return 'defect'
+  if (executable && /\b(?:Assertion(?:Failed)?Error(?: \[ERR_ASSERTION\])?:|[1-9]\d* failed\b|Tests run:.*\b(?:Failures|Errors):\s*[1-9])/im.test(text)) return 'defect'
   return 'error'
 }
 

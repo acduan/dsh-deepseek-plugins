@@ -119,7 +119,8 @@ test('历史仅保存分类数字，排除取消与重复事件，重载后按�
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(restored.reminder({},'开发'), '')
   const clock = {}
-  assert.match(restored.reminder(clock,'生成 Word'), /中位数 20 秒，估时命中 2\/3/)
+  assert.equal(restored.reminder(clock,'生成 Word'),'')
+  assert.match(restored.report(clock), /中位数 20 秒，估时命中 2\/3/)
   assert.equal(restored.reminder(clock,'生成 Word'), '')
   await dispose()
 })

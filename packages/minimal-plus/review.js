@@ -6,7 +6,8 @@ import { createEstimates } from './estimates.js'
 import { observeResponse, snapshot, startMonitor, toolFinished, toolStarted } from './monitor.js'
 import { classifyResult, scriptOf } from './execution.js'
 import { documentStep, isEdit, trackExecution } from './workflow.js'
-import { checkClosing, finishProgress, progressHint, purpose, recordProgress } from './progress.js'
+import { checkClosing, finishProgress, purpose, recordProgress } from './progress.js'
+import { finishProbeStep, recordEfficiency } from './efficiency.js'
 import { documentRequest, visualRequest } from './protocol.js'
 
 export function* replayTurns(buffer, onlyPlus = false) {
@@ -40,7 +41,7 @@ function newTurn(id,index,start,preset) {
   const tracker = createEstimates({})
   const pending = new Map()
   const review = {renders:0,validations:0}
-  const signals = []
+  let guardMessages = 0
   const models = new Set()
   const clock = startMonitor(start)
   let closing, last, guard, reason
@@ -53,6 +54,7 @@ function newTurn(id,index,start,preset) {
       models.add([config.provider,config.model,config.reasoningEffort].join(':'))
     }
     if (type === 'user/message') {
+      if (data.source.kind === 'focus-guard') guardMessages++
       const text = data.content.map(part => part.text ?? '').join('')
       if (data.source.kind === 'user') {
         tracker.reminder(clock,text)
@@ -66,9 +68,8 @@ function newTurn(id,index,start,preset) {
     }
     if (type === 'step/start') {
       finishProgress(review,clock)
-      review.stepTools = 0
-      const hint = progressHint(review,clock)
-      if (hint) signals.push([data.step,hint.slice(0,18)])
+      finishProbeStep(review)
+      recordEfficiency(clock,review)
       if (!review.closingActive && checkClosing(review,clock)) {
         review.closingActive = true
         review.closingOutput = clock.output
@@ -115,7 +116,8 @@ function newTurn(id,index,start,preset) {
       empty:report.empty,blocked:report.blocked,defect:report.defect,peak:report.peak,
       output:report.output,missing:report.missing,nonTool:report.nonTool,unpaired:pending.size,
       afterReminder:closing ? {responses:clock.responses-closing.responses,output:clock.output-closing.output} : null,
-      inferredPhases:report.phases,simulatedHints:signals}
+      overlaps:review.overlaps ?? 0,repeatProbes:review.repeatProbes ?? 0,repeatFailures:review.repeatFailures ?? 0,repeatPasses:review.repeatPasses ?? 0,
+      pendingDefects:review.defects?.size ?? 0,inferredPhases:report.phases,guardMessages,replayedSignals:report.signals}
   }
   return {observe,finish}
 }
@@ -131,9 +133,12 @@ export function summarize(rows,days,skipped) {
     `极简+ · 近 ${days} 天本机历史（按当前规则回放）`,
     `已结束 ${rows.length} 轮，正常结束 ${count(row=>row.completed)} 轮；跳过异常文件 ${skipped} 个。正常结束不等于验收通过。`,
     `模型响应 ${sum('responses')} 次，工具调用 ${sum('calls')} 次，非工具 ${sum('nonTool')} 秒。`,
+    `日志中的守卫消息 ${sum('guardMessages')} 条（含初始指引）；回放诊断仅供分析，不计为实际提醒。`,
+    `疑似跨工具重复探查 ${sum('overlaps')} 次；准备阶段输出 ${rows.reduce((total,row)=>total+(row.inferredPhases?.准备 ?? 0),0)} Token。`,
     `输出 ${sum('output')} Token，缺失 ${sum('missing')} 次，单次峰值 ≥2万的任务 ${count(row=>row.peak>=20000)} 轮。`,
     `有工具调用 ${count(row=>row.calls)} 轮，其中模型预算 ${count(row=>row.calls && row.budget)} 轮，其余使用参考值。`,
     `执行错误 ${sum('errors')}，无匹配 ${sum('empty')}，断言失败 ${sum('defect')}，策略拦截 ${sum('blocked')}。`,
+    `疑似重复：探查 ${sum('repeatProbes')} 次，同因失败 ${sum('repeatFailures')} 次，核验通过 ${sum('repeatPasses')} 次。仍有缺陷信号 ${count(row=>row.pendingDefects)} 轮。内容完整性与人工验收未知。`,
     ...(active.length ? [`执行型（≥3 次调用）${active.length} 轮：平均响应 ${average('responses')} 次、工具 ${average('calls')} 次、输出 ${average('output')} Token、非工具 ${average('nonTool')} 秒。`] : []),
     ...top.map(row=>`${row.id.slice(8,16)} 第${row.index}轮：${row.output} Token，${row.calls} 次工具`),
   ].join('\n')
