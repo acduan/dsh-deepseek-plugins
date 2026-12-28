@@ -1,51 +1,59 @@
-# @local/recent-sessions
+# @local/recent-sessions · 最新会话与搜索
 
-左侧栏“最近会话”面板（dsh Web 客户端 bundle 插件）。
+左侧栏“最新会话/最近会话”面板与 `Ctrl+F` 会话搜索的统一插件（一个 package、一个 bundle、一个 `shell.overlay` 会话列表与搜索注册）。
 
-## 功能
+## 最近会话列表
 
-- 左侧栏“最近会话”折叠列表：高度随侧栏自适应（约 35%，下方工作区约 65%）、可滚动、可展开/折叠；
-- 列表项显示会话状态图标（运行中 / 等待 / 完成），右侧显示相对更新时间；
-- 当前会话高亮，并在打开时自动滚动定位；
-- **单击会话**：打开该会话，并在左侧“工作区”会话树中滚动定位到它（必要时自动展开所属工作区分组）；
-- **拖拽到输入框**：把任意最近会话行拖到当前或其他可编辑的输入框，松手后在该输入框草稿的光标处插入一枚**宿主原生的会话引用 chip**（显示会话标题，与 `@` 选会话是同一种节点）；不会发送消息，也不会打开或改组会话。拖拽期间悬停信息卡自动收起，引用上限、自引用拦截、失败提示与放置目标全部沿用 DSH 原生行为；
-- **悬停**：显示与宿主工作区同款的信息卡（标题 / 工作区文件夹路径 / 相对时间 / 状态行）；
-- **右键菜单**：
-  - 新建会话（在该会话所属工作区创建并打开）
-  - 重命名会话（弹窗预填当前名称，调用宿主 session.rename 持久化）
-  - 复制 Session ID
-  - 打开所在文件夹
-  - 归档会话
+- 左侧栏顶部可折叠、可滚动的最近会话列表；当前会话高亮，状态点与相对时间。
+- 单击打开会话；拖到输入框插入宿主原生会话引用；悬停信息卡与右键菜单（新建会话、重命名、复制 Session ID、打开所在文件夹、归档）。
+- “最新会话”标题栏右侧新增搜索按钮，点击等同于在对话中按 `Ctrl+F`。
 
-## 安装
+## Ctrl+F 会话搜索
 
-dsh 的本地安装是**链接指向本目录**，请放在稳定目录后再安装（不要放临时目录）。
+### 当前会话（默认标签）
 
-在 dsh 中对该包目录执行本地 bundle 安装（等价 `plugin_manager` 的 `install_bundle`，target = 本目录绝对路径）。安装后会把 `@local/recent-sessions` 写入 profile 的 `package.json`：
+搜索当前会话已加载的消息与记录，结果按以下快捷标签筛选（带命中数；数据只分三类，另保留“全部”视图）：
 
-```jsonc
-{
-  "dependencies": { "@local/recent-sessions": "link:<本目录绝对路径>" },
-  "dsh": { "profile": { "bundles": ["@local/recent-sessions"] } }
-}
-```
+| 标签 | 搜索内容 |
+|---|---|
+| 全部 | 用户、轨迹、交付产物 |
+| 用户 | 用户消息与 steering |
+| 轨迹 | 过程的全部记录：思考、过程性说明、上下文/系统注入、工具调用与普通工具结果、命令、错误与重试等 |
+| 交付产物 | 每轮最终交付结论、`present` 交付结果，以及本轮 `deliverables` 中的交付文件与已生成文件路径 |
 
-然后刷新/重启 dsh。
+- 选择结果后按 `Enter` 或点击即关闭搜索层、滚动到对应消息/回合尾部并保留高亮；折叠区会被展开，思考命中会展开思考正文，工具命中会尝试展开单个工具结果面板。
+- 高亮保留到下一次搜索或切换页面；`Esc`、遮罩或关闭按钮关闭。
+- 只搜索当前已加载的对话窗口；更早历史可在“全部会话”的全文索引中搜索并打开。
 
-## 依赖与兼容性
+### 全部会话
 
-- 需要与源码对应的 dsh 版本（依赖 `shell.overlay` 等插槽与 `@deepseek-ai/dsh-client-ui-primitives` 导出）。
-- “拖拽会话到输入框”使用 DSH 0.3+ 的原生会话拖拽协议（`application/x-dsh-session`），由宿主 `dsh-client-ui-reference` 在输入框上提供放置目标并插入原生会话引用；较旧的 DSH 没有该协议时，拖拽不会产生任何效果（其余功能不受影响）。
-- “打开所在文件夹”依赖 dsh 自带 `dsh-host-open-in-app` 的 `/open-in-app/apps` 与 `/open-in-app/open` 路由（标准 Web 配置默认包含；缺失时该项自动隐藏）。
-- “归档会话”调用宿主 `uiWorkspace.archiveSession`；会话正在工作时可能被宿主拒绝并提示失败（不会强制停止）。
+- 空查询显示“新建会话”“打开文件夹”与最近会话。
+- 输入后本地匹配会话标题/路径/工作区，并调用宿主 `session.searchStream` 搜索标题、用户提示、助手正文、思考与工具记录；点击结果打开会话。
+- 输入框为 combobox/listbox 语义，`↑/↓` 选择、`Enter` 定位/打开；索引建立中与失败时显示状态并可重试。
+
+### 快捷键
+
+- `Ctrl+F`（macOS `⌘F`）在对话页面打开搜索层，无论输入焦点在对话、编辑器或正文中都可再次聚焦；但焦点在代码查看器内时让位给“文件内查找”，终端内不抢占。快捷键以只读固定动作 `session.find` 出现在“快捷键”参考中。
+- 没有占用 `Ctrl+O`（DSH 已将其用于“添加工作区”）。
+
+## 安装与兼容
+
+dsh 的本地安装为链接本目录；放在稳定目录后通过本地 bundle 安装（target = 本目录绝对路径）。安装会在 profile 的 `package.json` 注册 `@local/recent-sessions`。
+
+- 目标版本 DSH `0.4.0-rc.1`。
+- 使用宿主 Client 服务：`slots`、`locale`、`contextMenus`、`sessions`、`workspaces`、`shortcuts`、`layout`、`uiWorkspace`、`uiConversation`。
+- 搜索当前会话依赖宿主对话 DOM 标记（`data-conversation-session`、`data-chat-node-key`、`hidden="until-found"` 的 `beforematch` 事件、`[data-variant="think"]`、`[data-disclosure-row]`、`[data-tool="present"]`、`[data-presented-files-row]`）；宿主升级后若标记变化，标题/正文作为稳健回退仍可搜索，但“定位并展开/高亮”可能降级为提示。
+- “打开文件夹”沿用宿主的目录选择与会话权限；无权限或用户取消不改变当前会话。
+- `session-search` 原独立包已合并进本包，不再需要单独安装。
 
 ## 文件
 
 ```
-package.json        dsh bundle 声明
-cordis.patch.yml    bundle patch（insert 插件行）
-index.js            Host 半（空实现）
-client.js           Client 半（列表 / 悬停卡 / 右键菜单）
-locale/{en,zh}.json 插件管理展示元数据
-icon.svg            图标
+package.json         插件包声明
+cordis.patch.yml     bundle 插入行
+index.js             Host 半（空实现）
+client.js            Client 半（最近会话列表 + 合并的搜索层）
+locale/{zh,en}.json  插件管理展示元数据
+icon.svg             图标
+test/                纯逻辑、搜索分类与注册测试
 ```
