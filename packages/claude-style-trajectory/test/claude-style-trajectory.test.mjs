@@ -11,6 +11,7 @@ let entry
 vm.runInNewContext(source, {
   window: { __ModuleLoader__: { load(value) { entry = value } } },
   console,
+  AbortController,
 })
 const reactStub = {
   createElement: () => null,
@@ -27,7 +28,7 @@ const plain = value => JSON.parse(JSON.stringify(value))
 test('manifest declares a Claude-style trajectory bundle and display resources', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
   assert.equal(manifest.name, '@local/dsh-claude-style-trajectory')
-  assert.equal(manifest.version, '1.2.0')
+  assert.equal(manifest.version, '1.3.0')
   assert.equal(manifest.exports['./client'], './client.js')
   assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml')
   for (const required of ['index.js', 'client.js', 'cordis.patch.yml', 'locale/*.json', 'icon.svg', 'README.md']) {
@@ -188,11 +189,15 @@ test('current session comes from mainView retention', () => {
   assert.equal(api.selectCurrentSession({ ids: [], byId: {} }), undefined)
 })
 
-test('plugin registers the Claude body and the trajectory overlay, not a turn-tail card', () => {
+test('plugin registers the trajectory overlay and optional tool translation, not a reasoning body or turn-tail card', () => {
   const calls = []
   const ctx = {
     effect(fn) { calls.push(['effect', fn]); return fn() },
-    locale: { register(ns, dicts) { calls.push(['locale', ns, Object.keys(dicts)]); return () => {} } },
+    inject(deps, callback) { calls.push(['inject-deps', deps, callback]); return () => {} },
+    locale: {
+      register(ns, dicts) { calls.push(['locale', ns, Object.keys(dicts)]); return () => {} },
+      getSnapshot() { return { active: 'zh' } },
+    },
     sessions: { binding: () => undefined },
     uiConversation: { binding: () => { throw new Error('unused') } },
     slots: {
@@ -201,12 +206,21 @@ test('plugin registers the Claude body and the trajectory overlay, not a turn-ta
     },
   }
   plugin.apply(ctx)
-  assert.deepEqual(plain(plugin.inject), ['slots', 'locale', 'sessions', 'uiConversation'])
+  assert.deepEqual(plain(plugin.inject), ['slots', 'locale', 'sessions', 'uiConversation', 'remote'])
   assert.deepEqual(calls.find(call => call[0] === 'locale'), ['locale', 'claudeStyleTrajectory', ['zh', 'en']])
-  const reasonInjection = calls.find(call => call[0] === 'inject' && call[1] === 'conversation.chat.reasoning.body')
-  reasonInjection[2]()
-  const reasonRegistration = calls.find(call => call[0] === 'register' && call[1].name === 'conversation.chat.reasoning.body')[1]
-  assert.equal(reasonRegistration.priority, -100)
+  assert.equal(calls.some(call => call[0] === 'inject' && call[1] === 'conversation.chat.reasoning.body'), false)
+  assert.equal(calls.some(call => call[0] === 'register' && call[1]?.name === 'conversation.chat.reasoning.body'), false)
+  assert.doesNotMatch(source, /conversation\.chat\.reasoning\.body/)
+  const remoteInjection = calls.find(call => call[0] === 'inject-deps')
+  assert.deepEqual(plain(remoteInjection[1]), ['remote', 'remote:cotTranslation'])
+  const fakeTranslation = {
+    limits: async () => ({ ok: true, value: { maxTextChars: 4000, preferences: { provider: 'bing', targetLanguage: 'auto' } } }),
+    translate: async () => ({ ok: true, value: '' }),
+  }
+  remoteInjection[2]({
+    remote: { cotTranslation: fakeTranslation },
+    effect: fn => fn(),
+  })
   const overlayInjection = calls.find(call => call[0] === 'inject' && call[1] === 'shell.overlay')
   overlayInjection[2]()
   const overlayRegistration = calls.find(call => call[0] === 'register' && call[1].name === 'shell.overlay')[1]
@@ -214,7 +228,117 @@ test('plugin registers the Claude body and the trajectory overlay, not a turn-ta
   const injected = overlayRegistration.inject()
   assert.equal(typeof injected.getChat, 'function')
   assert.equal(typeof injected.getConversation, 'function')
+  assert.equal(injected.getTranslationService(), fakeTranslation)
+  assert.equal(injected.getLocale(), 'zh')
   assert.equal(calls.some(call => call[0] === 'inject' && call[1] === 'conversation.chat.turnTail'), false)
   assert.match(source, /data-ccx-group/)
   assert.match(source, /data-ccx-tool/)
+  assert.match(source, /data-ccx-summary-text/)
+  assert.match(source, /data-ccx-diff-added/)
+  assert.match(source, /data-ccx-diff-removed/)
+})
+
+const tick = () => new Promise(resolve => setTimeout(resolve, 0))
+
+test('shell descriptions reuse the built-in cotTranslation service', async () => {
+  const requests = []
+  const service = {
+    limits: async () => ({
+      ok: true,
+      value: { maxTextChars: 4000, preferences: { provider: 'bing', targetLanguage: 'auto' }, availableProviders: ['bing'] },
+    }),
+    translate: async (request) => {
+      requests.push(request)
+      return { ok: true, value: '读取文件' }
+    },
+  }
+  let changes = 0
+  const manager = api.createSummaryTranslation({
+    getService: () => service,
+    getLocale: () => 'zh',
+    onChange: () => { changes += 1 },
+  })
+  let translated
+  for (let index = 0; index < 10 && translated === undefined; index += 1) {
+    translated = manager.lookup('Read files', 'session-1')
+    await tick()
+  }
+  assert.equal(translated, '读取文件')
+  assert.deepEqual(plain(requests), [{
+    text: 'Read files',
+    provider: 'bing',
+    targetLanguage: 'zh',
+    sessionId: 'session-1',
+  }])
+  assert.ok(changes >= 2)
+  assert.equal(manager.lookup('Read files', 'session-1'), '读取文件')
+  assert.equal(requests.length, 1)
+  assert.equal(manager.lookup('Other files', 'session-1', false), undefined)
+  await tick()
+  assert.equal(requests.length, 1)
+  manager.dispose()
+})
+
+test('tool translation skips an English target and tolerates a missing service', async () => {
+  const requests = []
+  const service = {
+    limits: async () => ({
+      ok: true,
+      value: { maxTextChars: 4000, preferences: { provider: 'bing', targetLanguage: 'auto' }, availableProviders: ['bing'] },
+    }),
+    translate: async (request) => {
+      requests.push(request)
+      return { ok: true, value: 'Read files' }
+    },
+  }
+  const english = api.createSummaryTranslation({
+    getService: () => service,
+    getLocale: () => 'en',
+    onChange: () => {},
+  })
+  english.lookup('Read files', 'session-1')
+  for (let index = 0; index < 5; index += 1) await tick()
+  assert.equal(english.lookup('Read files', 'session-1'), undefined)
+  assert.equal(requests.length, 0)
+  english.dispose()
+
+  const missing = api.createSummaryTranslation({
+    getService: () => undefined,
+    getLocale: () => 'zh',
+    onChange: () => {},
+  })
+  assert.equal(missing.lookup('Read files', 'session-1'), undefined)
+  missing.dispose()
+})
+
+test('explicit provider and target language from the translation plugin are passed through', async () => {
+  const requests = []
+  const service = {
+    limits: async () => ({
+      ok: true,
+      value: { maxTextChars: 4000, preferences: { provider: 'llm', targetLanguage: 'zh' }, availableProviders: ['bing', 'llm'] },
+    }),
+    translate: async (request) => {
+      requests.push(request)
+      return { ok: true, value: '读取文件' }
+    },
+  }
+  const manager = api.createSummaryTranslation({
+    getService: () => service,
+    getLocale: () => 'en',
+    onChange: () => {},
+  })
+  let translated
+  for (let index = 0; index < 10 && translated === undefined; index += 1) {
+    translated = manager.lookup('Read files', 'session-1')
+    await tick()
+  }
+  assert.equal(translated, '读取文件')
+  assert.deepEqual(plain(requests), [{
+    text: 'Read files',
+    provider: 'llm',
+    targetLanguage: 'zh',
+    sessionId: 'session-1',
+  }])
+  manager.dispose()
 })

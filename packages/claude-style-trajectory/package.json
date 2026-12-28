@@ -1,9 +1,9 @@
 {
   "name": "@local/dsh-claude-style-trajectory",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "type": "module",
-  "description": "Claude风格会话轨迹：流程分组头显示 Thinking / Editing 文件名与耗时，工具行使用 Claude Code 风格的动词摘要，并保留宿主工具详情与折叠行为。",
+  "description": "Claude风格会话轨迹：流程分组头显示 Thinking / Editing 文件名与耗时，工具行使用 Claude Code 风格的动词摘要，差异统计始终着色，并复用内置思考翻译插件翻译 Shell 描述；保留宿主工具详情与折叠行为。",
   "license": "MIT",
   "exports": {
     ".": "./index.js",
@@ -33,6 +33,7 @@
       "platform": "web",
       "immediately": true,
       "inject": [
+        "@deepseek-ai/dsh-api-remotes",
         "@deepseek-ai/dsh-client-ui-chat",
         "@deepseek-ai/dsh-client-ui-conversation"
       ]

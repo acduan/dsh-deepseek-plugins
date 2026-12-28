@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Claude-style session trajectory",
-    "description": "Presents a DSH conversation as a Claude Code-style trajectory: process group headers show a live label such as \"Thinking 1m 15s\" or \"Editing build_docx.js 2m 35s\" with elapsed time, then \"Worked for\" or \"Thought for\" when complete. Tool rows use short Claude verbs such as Ran skill, Created file, Edited file and Searching. Shell rows show only their human description, rows are rounded cards, and failures get a Failed suffix. Host-owned file links, diff totals, expanded cards and disclosure behavior are preserved; reasoning text, model requests and session logs are not modified. Expanded reasoning remains grey italic text beside a vertical rule."
+    "description": "Presents a DSH conversation as a Claude Code-style trajectory: process group headers show a live label such as \"Thinking 1m 15s\" or \"Editing build_docx.js 2m 35s\" with elapsed time, then \"Worked for\" or \"Thought for\" when complete. Tool rows use short Claude verbs such as Ran skill, Created file, Edited file and Searching. Shell rows show only their human description, rows are rounded cards, and failures get a Failed suffix. Diff totals stay green/red at rest. When the built-in machine translation plugin is enabled, Bash/Pwsh descriptions follow its provider and target language; reasoning keeps DSH's default Markdown typography. Host-owned file links, diff totals, expanded cards and disclosure behavior are preserved; reasoning text, model requests and session logs are not modified."
   }
 }

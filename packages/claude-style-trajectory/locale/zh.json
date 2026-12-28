@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Claude风格会话轨迹",
-    "description": "把 DSH 会话过程改为 Claude Code 风格的会话轨迹：流程分组头显示“Thinking 1m 15s”“Editing build_docx.js 2m 35s”并持续计时，完成后显示“Worked for / Thought for”；工具行使用“Ran skill / Created 文件 / Edited 文件 / Searching”等短语，Bash 行只显示任务描述，失败行显示 Failed。保留宿主的文件链接、差异统计、展开内容和折叠行为；思考和回复原文、模型请求与会话日志不会被修改。展开的思考仍为带竖线的灰色斜体。"
+    "description": "把 DSH 会话过程改为 Claude Code 风格的会话轨迹：流程分组头显示“Thinking 1m 15s”“Editing build_docx.js 2m 35s”并持续计时，完成后显示“Worked for / Thought for”；工具行使用“Ran skill / Created 文件 / Edited 文件 / Searching”等短语，Bash 行只显示任务描述，失败行显示 Failed。保留宿主的文件链接、差异统计、展开内容和折叠行为；差异统计 +N/-N 始终使用成功/错误色；启用内置“思考过程机器翻译”插件时，Bash/Pwsh 任务描述会复用其设置翻译显示，思考正文恢复为 DSH 默认 Markdown 渲染与字体；思考和回复原文、模型请求与会话日志不会被修改。"
   }
 }

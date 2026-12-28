@@ -10,12 +10,17 @@
  *     "Searching", "Ran skill") and keep the useful path/description summary;
  *   • a shell row with a human description hides the generic "Bash" title and
  *     shows only that description, with a red "Failed" suffix on failures;
- *   • the expanded reasoning body remains grey italic text beside a vertical
- *     rule.
+ *   • shell descriptions are translated through the profile's built-in
+ *     cotTranslation service when it is enabled;
+ *   • diff totals keep their added/removed colors while the row is at rest;
+ *   • the expanded reasoning body stays host-owned, so DSH's default Markdown
+ *     typography (and the built-in reasoning translation) remain in effect.
  *
- * A style-only shell overlay annotates the host's existing rows with
- * `data-ccx-*` attributes and restores every changed attribute/text when the
- * plugin unloads. Session logs and model requests are never modified.
+ * The enhancement is a shell overlay that annotates the host's existing rows
+ * with `data-ccx-*` attributes and restores every changed attribute/text when
+ * the plugin unloads. The plugin itself never changes session events or sends
+ * model requests; shell description translation, when enabled, is delegated to
+ * the profile's cotTranslation service.
  */
 window.__ModuleLoader__.load({
   id: '@local/dsh-claude-style-trajectory',
@@ -35,7 +40,6 @@ window.__ModuleLoader__.load({
       'aria.groupRunning': '{label}，已用 {elapsed}，{action}',
       'aria.groupDone': '{label}，用时 {elapsed}，{action}',
       'aria.groupGeneric': '{label}，{action}',
-      'body.aria': '思考正文',
     }
     const en = {
       'aria.runningShort': 'Thinking',
@@ -47,7 +51,6 @@ window.__ModuleLoader__.load({
       'aria.groupRunning': '{label}, {elapsed} elapsed; {action}',
       'aria.groupDone': '{label}, {elapsed}; {action}',
       'aria.groupGeneric': '{label}; {action}',
-      'body.aria': 'Reasoning text',
     }
 
     const EMPTY_SOURCE = {
@@ -62,6 +65,7 @@ window.__ModuleLoader__.load({
     const ROW_STARTED_AT = new WeakMap()
     const GROUP_OBSERVED = new WeakMap()
     const TOOL_TITLE_ORIGINAL = new WeakMap()
+    const ROW_VISIBILITY = new WeakMap()
 
     /** Short Claude-style verbs for active and settled tool rows. */
     const TOOL_VERBS = {
@@ -297,6 +301,150 @@ window.__ModuleLoader__.load({
       if (element.hasAttribute(name)) element.removeAttribute(name)
     }
 
+    /** The summary element that follows the decorative separator inside a row. */
+    function summaryElementAfter(content, separator) {
+      if (separator === null) return null
+      let seen = false
+      for (const child of content.children) {
+        if (seen) return child
+        if (child === separator) seen = true
+      }
+      return null
+    }
+
+    /**
+     * Tag the added/removed spans of a diff total so the stylesheet can keep
+     * them colored while the row is collapsed and not hovered.
+     */
+    function annotateDiffTotals(content) {
+      const marked = new Set()
+      for (const child of content.children) {
+        if (!/^\+\d+\s+-\d+$/.test(normalizeText(child.textContent))) continue
+        for (const span of child.querySelectorAll('span')) {
+          const text = normalizeText(span.textContent)
+          if (/^\+\d+$/.test(text)) {
+            setAttributeIfChanged(span, 'data-ccx-diff-added', '')
+            removeAttributeIfPresent(span, 'data-ccx-diff-removed')
+            marked.add(span)
+          } else if (/^-\d+$/.test(text)) {
+            setAttributeIfChanged(span, 'data-ccx-diff-removed', '')
+            removeAttributeIfPresent(span, 'data-ccx-diff-added')
+            marked.add(span)
+          }
+        }
+      }
+      for (const span of content.querySelectorAll('[data-ccx-diff-added],[data-ccx-diff-removed]')) {
+        if (marked.has(span)) continue
+        span.removeAttribute('data-ccx-diff-added')
+        span.removeAttribute('data-ccx-diff-removed')
+      }
+    }
+
+    /**
+     * Whether a tool row was seen intersecting the browser viewport within the
+     * last second. Translation requests are gated on this so opening a long
+     * session does not submit every historical description at once.
+     */
+    function rowIsVisible(row) {
+      if (typeof window === 'undefined' || typeof row.getBoundingClientRect !== 'function') return true
+      const now = Date.now()
+      const checked = ROW_VISIBILITY.get(row)
+      if (checked !== undefined && now - checked.at < 1000) return checked.visible
+      const rect = row.getBoundingClientRect()
+      const visible = !(rect.width === 0 && rect.height === 0)
+        && rect.bottom > 0 && rect.top < window.innerHeight && rect.right > 0 && rect.left < window.innerWidth
+      ROW_VISIBILITY.set(row, { at: now, visible })
+      return visible
+    }
+
+    /**
+     * Translate shell descriptions through the profile's built-in
+     * cotTranslation service. Translation is optional: without the service,
+     * the host summary remains unchanged.
+     */
+    function createSummaryTranslation({ getService, getLocale, onChange }) {
+      const cache = new Map()
+      const pending = new Set()
+      const failed = new Set()
+      const controller = new AbortController()
+      let snapshot = null
+      let lastRefreshAttempt = 0
+      let refreshTask = null
+      let disposed = false
+
+      function refreshSnapshot() {
+        if (refreshTask !== null) return refreshTask
+        lastRefreshAttempt = Date.now()
+        refreshTask = (async () => {
+          const service = getService()
+          if (service === undefined || service === null) return null
+          const result = await service.limits(controller.signal)
+          if (disposed || result?.ok !== true) return null
+          const previous = snapshot
+          snapshot = result.value
+          if (previous === null
+            || previous.maxTextChars !== snapshot.maxTextChars
+            || previous.preferences?.provider !== snapshot.preferences?.provider
+            || previous.preferences?.targetLanguage !== snapshot.preferences?.targetLanguage) onChange()
+          return snapshot
+        })().catch(() => null).finally(() => {
+          refreshTask = null
+        })
+        return refreshTask
+      }
+
+      function lookup(text, sessionId, allowRequest = true) {
+        if (disposed || text === '') return undefined
+        const service = getService()
+        if (service === undefined || service === null) return undefined
+        if (allowRequest && Date.now() - lastRefreshAttempt >= 30_000) void refreshSnapshot()
+        if (snapshot === null) return undefined
+        const configured = snapshot.preferences?.targetLanguage
+        const target = configured === 'auto' ? getLocale() : configured
+        if (typeof target !== 'string' || target === '') return undefined
+        // English-to-English translation would only add requests; skip it.
+        if (/^en(?:[-_]|$)/i.test(target)) return undefined
+        const maxTextChars = Number(snapshot.maxTextChars) || 4000
+        if (text.length > maxTextChars) return undefined
+        if (/^zh(?:[-_]|$)/i.test(target) && /[\u3400-\u9fff]/.test(text)) return undefined
+        const provider = snapshot.preferences?.provider
+        if (typeof provider !== 'string' || provider === '') return undefined
+        const key = provider + '\u0000' + target + '\u0000' + text
+        const cached = cache.get(key)
+        if (cached !== undefined) return cached
+        const requestAllowed = typeof allowRequest === 'function' ? allowRequest() : allowRequest
+        if (requestAllowed === false) return undefined
+        if (pending.has(key) || failed.has(key)) return undefined
+        pending.add(key)
+        const request = { text, provider, targetLanguage: target }
+        if (sessionId !== undefined) request.sessionId = sessionId
+        Promise.resolve(service.translate(request, controller.signal)).then((result) => {
+          if (disposed) return
+          if (result?.ok === true && typeof result.value === 'string' && result.value !== '') {
+            cache.set(key, result.value)
+            onChange()
+          } else {
+            failed.add(key)
+          }
+        }).catch(() => {
+          if (!disposed) failed.add(key)
+        }).finally(() => {
+          pending.delete(key)
+        })
+        return undefined
+      }
+
+      function dispose() {
+        disposed = true
+        controller.abort()
+        cache.clear()
+        pending.clear()
+        failed.clear()
+      }
+
+      return { lookup, dispose }
+    }
+
     function annotateThoughts({ root, timings, t }) {
       if (root === null || root === undefined) return
       const rows = root.querySelectorAll(THOUGHT_SELECTOR)
@@ -352,11 +500,12 @@ window.__ModuleLoader__.load({
 
     /**
      * Annotate one ToolRow. The title span is the first leaf of the TextShimmer
-     * content; the summary follows the optional decorative separator. Only the
-     * title text, a data attribute on the separator, and outcome attributes are
-     * touched, so file buttons, diff totals and expanded cards stay host-owned.
+     * content; the summary follows the optional decorative separator. The plugin
+     * only touches the title text, a data attribute on the separator, optional
+     * translated-summary/diff-total attributes, and outcome attributes, so file
+     * buttons and expanded cards stay host-owned.
      */
-    function annotateTool(row, t) {
+    function annotateTool(row, t, translateSummary) {
       const toolName = row.getAttribute('data-tool')
       if (toolName === null) return
       const state = row.getAttribute('data-state') ?? 'ok'
@@ -382,6 +531,7 @@ window.__ModuleLoader__.load({
         if (child === title || child === separator) continue
         summary += child.textContent ?? ''
       }
+      const summaryElement = summaryElementAfter(content, separator)
       let mode = presentation.mode
       let label = presentation.label
       if (mode === 'summary' && summary.trim() === '') {
@@ -394,6 +544,18 @@ window.__ModuleLoader__.load({
       } else if (TOOL_TITLE_ORIGINAL.has(title) && (title.textContent ?? '') !== TOOL_TITLE_ORIGINAL.get(title)) {
         title.textContent = TOOL_TITLE_ORIGINAL.get(title) ?? ''
       }
+      if (summaryElement !== null) {
+        const original = normalizeText(summaryElement.textContent)
+        const translated = mode === 'summary' && translateSummary !== undefined && original !== ''
+          ? normalizeText(translateSummary(original, () => rowIsVisible(row)))
+          : ''
+        if (translated !== '' && translated !== original) {
+          setAttributeIfChanged(summaryElement, 'data-ccx-summary-text', translated)
+        } else {
+          removeAttributeIfPresent(summaryElement, 'data-ccx-summary-text')
+        }
+      }
+      annotateDiffTotals(content)
       row.setAttribute('data-ccx-tool', mode)
       if (state === 'error') {
         setAttributeIfChanged(disclosure, 'data-ccx-outcome', 'Failed')
@@ -404,9 +566,9 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function annotateTools({ root, t }) {
+    function annotateTools({ root, t, translateSummary }) {
       if (root === null || root === undefined) return
-      for (const row of root.querySelectorAll(TOOL_SELECTOR)) annotateTool(row, t)
+      for (const row of root.querySelectorAll(TOOL_SELECTOR)) annotateTool(row, t, translateSummary)
     }
 
     /**
@@ -501,10 +663,13 @@ window.__ModuleLoader__.load({
       }
       for (const separator of document.querySelectorAll('[data-ccx-sep]')) separator.removeAttribute('data-ccx-sep')
       for (const disclosure of document.querySelectorAll('[data-ccx-outcome]')) disclosure.removeAttribute('data-ccx-outcome')
+      for (const summary of document.querySelectorAll('[data-ccx-summary-text]')) summary.removeAttribute('data-ccx-summary-text')
+      for (const span of document.querySelectorAll('[data-ccx-diff-added]')) span.removeAttribute('data-ccx-diff-added')
+      for (const span of document.querySelectorAll('[data-ccx-diff-removed]')) span.removeAttribute('data-ccx-diff-removed')
     }
 
     const CSS = `
-      /* Reasoning row: one Claude-style status line and grey italic body. */
+      /* Reasoning row: one Claude-style status line; the body stays host-owned. */
       [data-variant="think"][data-ccx-thought]{height:auto!important;min-height:0}
       [data-variant="think"][data-ccx-thought]:not([data-expanded]){height:34px!important;contain:none!important}
       [data-variant="think"][data-ccx-thought] [data-disclosure-header]{min-height:0!important}
@@ -514,8 +679,6 @@ window.__ModuleLoader__.load({
       [data-variant="think"][data-ccx-thought] [data-disclosure-row]::before{content:"✻";flex:none;display:inline-flex;align-items:center;justify-content:center;width:18px;height:20px;font-size:17px;line-height:20px;font-weight:400;color:var(--dsw-alias-state-warn-primary,var(--dsw-alias-brand-primary));transform-origin:50% 50%}
       [data-variant="think"][data-ccx-thought][data-state="running"] [data-disclosure-row]::before{animation:ccx-thought-spin 1.15s steps(8,end) infinite}
       [data-variant="think"][data-ccx-thought] [data-disclosure-row]::after{content:attr(data-ccx-label);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--dsh-content-font-size-secondary,13px);line-height:20px;font-weight:500;color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums}
-      .ccx-thought-body{box-sizing:border-box;margin:2px 0 8px;padding:2px 0 6px 14px;border-left:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);font-size:var(--dsh-content-font-size,14px);font-style:italic;line-height:1.75;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
-      .ccx-thought-body::selection{background:color-mix(in srgb,var(--dsw-alias-brand-primary) 22%,transparent)}
 
       /* Process group header: Claude's three dots + activity + elapsed time. */
       [data-step-process] > div > button[data-ccx-group]{display:flex!important;width:100%;align-items:center;gap:7px;max-width:100%;min-height:26px;padding:2px 0!important;border:0;background:none;color:var(--dsw-alias-label-primary)!important;font:inherit;font-size:var(--dsh-content-font-size-secondary,13px);line-height:20px;text-align:left;cursor:pointer}
@@ -539,6 +702,12 @@ window.__ModuleLoader__.load({
       [data-tool][data-ccx-tool="label"] [data-ccx-title]{margin-right:6px}
       [data-tool][data-ccx-tool] [data-disclosure-row][data-ccx-outcome]::after{content:attr(data-ccx-outcome);flex:none;margin-left:8px;color:var(--dsw-alias-state-error-primary,#d54b4b);font-size:var(--dsh-content-font-size-secondary,13px);font-weight:500;line-height:inherit;white-space:nowrap}
       [data-tool][data-ccx-tool][data-state="stopped"] [data-disclosure-row][data-ccx-outcome]::after{color:var(--dsw-alias-label-tertiary)}
+      /* Machine-translated shell descriptions replace the visible host summary without touching it. */
+      [data-tool][data-ccx-tool="summary"] [data-ccx-summary-text] > *{display:none!important}
+      [data-tool][data-ccx-tool="summary"] [data-ccx-summary-text]::after{content:attr(data-ccx-summary-text);display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
+      /* Diff totals stay colored at rest instead of only on hover or while expanded. */
+      [data-tool][data-ccx-tool] [data-ccx-diff-added]{color:var(--dsw-alias-state-success-primary)!important}
+      [data-tool][data-ccx-tool] [data-ccx-diff-removed]{color:var(--dsw-alias-state-error-primary)!important}
 
       @keyframes ccx-thought-spin{to{transform:rotate(360deg)}}
       @keyframes ccx-trajectory-pulse{0%,100%{opacity:.55}50%{opacity:1}}
@@ -548,19 +717,14 @@ window.__ModuleLoader__.load({
       }
     `
 
-    const ClaudeThoughtBody = memo(function ClaudeThoughtBody({ text, rawText, t }) {
-      return h('div', {
-        className: 'ccx-thought-body',
-        'aria-label': t('body.aria'),
-      }, text || rawText || '')
-    })
-
     /**
      * Subscribe to the current session's Chat and Conversation snapshots, then
      * enhance the host DOM after each render. The DOM observer also follows
      * disclosure switches made by the host's own click handlers.
      */
-    const TrajectoryEnhancer = memo(function TrajectoryEnhancer({ useSessions, getChat, getConversation, t }) {
+    const TrajectoryEnhancer = memo(function TrajectoryEnhancer({
+      useSessions, getChat, getConversation, getTranslationService, getLocale, t,
+    }) {
       const currentSessionId = useSessions(selectCurrentSession)
       const chatSource = useMemo(
         () => currentSessionId !== undefined ? getChat(currentSessionId) : undefined,
@@ -587,6 +751,20 @@ window.__ModuleLoader__.load({
       const timings = useMemo(() => computeThoughtTimings(chatSnapshot), [chatSnapshot])
       const grouped = conversationSnapshot?.views?.grouped?.('chat')
       const scanRef = useRef(() => {})
+      const translationRef = useRef(undefined)
+
+      useEffect(() => {
+        const manager = createSummaryTranslation({
+          getService: getTranslationService,
+          getLocale,
+          onChange: () => scanRef.current(),
+        })
+        translationRef.current = manager
+        return () => {
+          manager.dispose()
+          translationRef.current = undefined
+        }
+      }, [getTranslationService, getLocale])
 
       useEffect(() => {
         scanRef.current = () => {
@@ -594,7 +772,11 @@ window.__ModuleLoader__.load({
           if (root === null) return
           annotateThoughts({ root, timings, t })
           annotateGroups({ root, grouped, nodeStore: chatSnapshot?.nodes, t })
-          annotateTools({ root, t })
+          annotateTools({
+            root,
+            t,
+            translateSummary: (text, requestAllowed) => translationRef.current?.lookup(text, currentSessionId, requestAllowed),
+          })
         }
         scanRef.current()
       })
@@ -632,19 +814,23 @@ window.__ModuleLoader__.load({
       groupLabel,
       nodeTiming,
       computeGroupTiming,
+      createSummaryTranslation,
       messages: { zh, en },
     }
 
     return {
-      inject: ['slots', 'locale', 'sessions', 'uiConversation'],
+      inject: ['slots', 'locale', 'sessions', 'uiConversation', 'remote'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'claude-style-trajectory: locale')
-        // Lower priority wins. This also shadows the experimental translation wrapper.
-        ctx.slots.inject('conversation.chat.reasoning.body', () => ctx.slots.register({
-          name: 'conversation.chat.reasoning.body',
-          priority: -100,
-          locale: NS,
-        }, ClaudeThoughtBody))
+        // Tool descriptions reuse the built-in reasoning machine translation
+        // service when that plugin is enabled; this dependency stays optional.
+        let toolTranslationService
+        ctx.inject(['remote', 'remote:cotTranslation'], (scope) => {
+          toolTranslationService = scope.remote.cotTranslation
+          scope.effect(() => () => { toolTranslationService = undefined }, 'claude-style-trajectory: tool translation')
+        })
+        const getTranslationService = () => toolTranslationService
+        const getLocale = () => ctx.locale.getSnapshot().active
 
         const getChat = (sessionId) => {
           const binding = ctx.sessions.binding(sessionId)
@@ -669,7 +855,7 @@ window.__ModuleLoader__.load({
           id: 'claude-style-trajectory-overlay',
           order: 1,
           locale: NS,
-          inject: () => ({ getChat, getConversation }),
+          inject: () => ({ getChat, getConversation, getTranslationService, getLocale }),
         }, TrajectoryEnhancer))
       },
     }

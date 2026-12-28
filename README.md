@@ -66,9 +66,10 @@ packages/
 **Claude 风格会话轨迹**：把 DSH 的会话过程改为 Claude Code 的呈现方式，同时保留宿主原有的工具详情。
 
 - **流程分组头**：显示 Claude 风格的三点指示、当前活动与耗时（如 `Thinking 1m 15s`、`Editing build_docx.js 2m 35s`，完成后 `Worked for 4m 22s` / `Thought for 4m 22s`）；
-- **工具行**：Claude Code 风格的动词摘要（Searching / Reading / Creating / Editing / Running skill 等），保留文件摘要、差异统计与宿主工具详情；
-- **思考行**：进行中显示 `✻ Thinking... 12s`，完成后显示 `✻ Thought for 4s`；
-- 保留宿主原生文件链接、差异展开、终端/搜索结果卡片与折叠操作，不发送模型请求、不写入会话日志。
+- **工具行**：Claude Code 风格的动词摘要（Searching / Reading / Creating / Editing / Running skill 等），保留文件摘要、差异统计与宿主工具详情；`+N/-N` 在折叠时也始终使用成功/错误色；
+- **Shell 描述翻译**：启用内置“思考过程机器翻译”插件后，Bash/Pwsh 任务描述复用其提供方与目标语言翻译显示；
+- **思考行**：进行中显示 `✻ Thinking... 12s`，完成后显示 `✻ Thought for 4s`；展开正文使用 DSH 默认 Markdown 字体渲染，不再由本插件接管，因此内置思考翻译插件可正常工作；
+- 保留宿主原生文件链接、差异展开、终端/搜索结果卡片与折叠操作。插件自身不发送模型请求、不修改会话事件；翻译请求与 Session 缓存由内置翻译插件按自身规则处理。
 
 细节见 [packages/claude-style-trajectory/README.md](packages/claude-style-trajectory/README.md)。
 
@@ -121,6 +122,7 @@ dsh 的安装是**链接指向插件源码目录**（不是复制），所以请
 - “打开所在文件夹”使用 dsh 自带 `dsh-host-open-in-app` 的 `/open-in-app/apps` 与 `/open-in-app/open` 路由；标准 Web 配置默认包含。
 - “归档会话”调用宿主 `uiWorkspace.archiveSession`；会话正在工作时可能被宿主拒绝。
 - `claude-style-trajectory` 依赖 0.4.0-rc.1 的宿主 DOM 标记（如 `[data-chat-group-key]`），DSH 升级后可能需适配。
+- `claude-style-trajectory` 的 Shell 描述翻译复用内置 `@deepseek-ai/dsh-experimental-cot-translation-bundle` 的 `cotTranslation` 服务；未启用该 bundle 时保留原文。
 
 ## 许可证
 
