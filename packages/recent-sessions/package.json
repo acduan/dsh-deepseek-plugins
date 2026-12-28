@@ -1,9 +1,9 @@
 {
   "name": "@local/recent-sessions",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "type": "module",
-  "description": "Collapsible recent-sessions list plus Ctrl+F conversation search with categorized current-conversation results.",
+  "description": "Collapsible recent-sessions list, Ctrl+F conversation search with categorized current-conversation results, and automatic workspace-tree location on new sessions and workspace switches.",
   "license": "MIT",
   "exports": {
     ".": "./index.js",

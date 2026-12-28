@@ -317,36 +317,265 @@ window.__ModuleLoader__.load({
       return null;
     }
 
-    /** Scroll the workspace browser to one session row (expanding its group if needed). */
-    function revealInWorkspace(sessionId, workspaceId) {
-      let done = false;
-      const scroll = () => {
-        if (done) return true;
-        const row = findWorkspaceRow('session:' + sessionId);
-        if (!row) return false;
-        done = true;
-        row.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-        flashRow(row);
-        return true;
-      };
-      const run = () => {
-        if (done) return;
-        if (scroll()) return;
-        if (!workspaceId) return;
-        const header = findWorkspaceRow('workspace:' + workspaceId);
-        if (header && header.getAttribute('aria-expanded') === 'false') {
-          header.click();
-          window.setTimeout(scroll, 90);
-          window.setTimeout(scroll, 240);
+    /** Comparison form of one directory path, matching the host's nested tree. */
+    function folderPathKey(path) {
+      if (typeof path !== 'string' || path === '') return '';
+      const windows = /^[A-Za-z]:[/\\]/.test(path) || path.startsWith('\\\\');
+      return (windows ? path.replaceAll('\\', '/') : path).replace(/\/+$/, '');
+    }
+
+    /** Nearest registered ancestor directory, excluding the directory itself. */
+    function owningParentFolder(path, parentPaths) {
+      const child = folderPathKey(path);
+      if (child === '') return undefined;
+      let owner;
+      let length = -1;
+      for (const parent of parentPaths) {
+        const root = folderPathKey(parent);
+        if (root !== '' && root.length > length && child !== root && child.startsWith(root + '/')) {
+          owner = parent;
+          length = root.length;
         }
+      }
+      return owner;
+    }
+
+    /** Ancestor workspace ids (root first) of one workspace in the nested tree. */
+    function workspaceAncestorIds(workspaces, workspaceId) {
+      if (typeof workspaceId !== 'string' || workspaceId === '') return [];
+      const items = Array.isArray(workspaces)
+        ? workspaces
+        : (workspaces != null && Array.isArray(workspaces.items) ? workspaces.items : []);
+      const idByPath = new Map();
+      const byId = new Map();
+      for (const item of items) {
+        if (item == null || typeof item.workspaceId !== 'string') continue;
+        byId.set(item.workspaceId, item);
+        if (typeof item.path === 'string' && item.path !== '' && !idByPath.has(item.path)) {
+          idByPath.set(item.path, item.workspaceId);
+        }
+      }
+      const paths = [...idByPath.keys()];
+      const ancestors = [];
+      const seen = new Set([workspaceId]);
+      let current = byId.get(workspaceId);
+      while (current != null) {
+        const parentPath = owningParentFolder(current.path, paths);
+        if (parentPath === undefined) break;
+        const parentId = idByPath.get(parentPath);
+        if (parentId === undefined || seen.has(parentId)) break;
+        seen.add(parentId);
+        ancestors.unshift(parentId);
+        current = byId.get(parentId);
+      }
+      return ancestors;
+    }
+
+    /** Workspace that owns a session in the browser tree (membership, like the host). */
+    function owningWorkspaceOf(workspaces, sessionId) {
+      const items = Array.isArray(workspaces)
+        ? workspaces
+        : (workspaces != null && Array.isArray(workspaces.items) ? workspaces.items : []);
+      for (const item of items) {
+        if (item != null && Array.isArray(item.sessionIds) && item.sessionIds.includes(sessionId)) {
+          return item.workspaceId;
+        }
+      }
+      return undefined;
+    }
+
+    /** The workspace-tree row that represents the main view's session. */
+    function selectCurrentRowSession(state) {
+      const byId = state?.byId;
+      if (byId == null) return undefined;
+      const ids = Array.isArray(state.ids) ? state.ids : Object.keys(byId);
+      let session;
+      for (const id of ids) {
+        const row = byId[id];
+        if (row !== undefined && (row.retainedBy?.mainView ?? 0) > 0) { session = row; break; }
+      }
+      if (session === undefined) {
+        for (const row of Object.values(byId)) {
+          if (row !== undefined && (row.retainedBy?.mainView ?? 0) > 0) { session = row; break; }
+        }
+      }
+      if (session === undefined) return undefined;
+      const seen = new Set();
+      while ((session.origin === 'subagent' || session.origin === 'side')
+        && session.parentId !== undefined && !seen.has(session.id)) {
+        seen.add(session.id);
+        const parent = byId[session.parentId];
+        if (parent === undefined) break;
+        session = parent;
+      }
+      return session.id;
+    }
+
+    /**
+     * Decide when the workspace tree should locate the current session: a new
+     * blank session or a switch to a different workspace. Opening an ordinary
+     * session inside the same workspace leaves the scroll position alone.
+     */
+    function listSettled(state) {
+      return state != null && (state.phase === undefined || state.phase === 'ready');
+    }
+
+    function createLocationTracker() {
+      let started = false;
+      let lastId;
+      let lastWorkspaceId;
+      let pendingId;
+      let baselinePending = false;
+      return {
+        update(state, workspaces) {
+          // Wait for the first arrival of both host lists before fixing the
+          // baseline, so a boot-time restore is not mistaken for a new session.
+          if (!started) {
+            if (!listSettled(state) || !listSettled(workspaces)) return null;
+            started = true;
+            const currentId = selectCurrentRowSession(state);
+            lastId = currentId;
+            lastWorkspaceId = currentId === undefined ? undefined : owningWorkspaceOf(workspaces, currentId);
+            baselinePending = currentId !== undefined && lastWorkspaceId === undefined;
+            pendingId = undefined;
+            return null;
+          }
+          const currentId = selectCurrentRowSession(state);
+          if (currentId === undefined) return null;
+          const row = state.byId?.[currentId];
+          const workspaceId = owningWorkspaceOf(workspaces, currentId);
+          const blank = row != null && row.blank === true;
+          if (baselinePending && currentId === lastId) {
+            if (workspaceId === undefined) return null;
+            baselinePending = false;
+            lastWorkspaceId = workspaceId;
+            return null;
+          }
+          if (currentId !== lastId) {
+            const workspaceChanged = workspaceId !== lastWorkspaceId;
+            lastId = currentId;
+            lastWorkspaceId = workspaceId;
+            pendingId = undefined;
+            baselinePending = false;
+            if (!blank && !workspaceChanged) return null;
+            if (workspaceId === undefined) pendingId = currentId;
+            return { sessionId: currentId, workspaceId };
+          }
+          if (workspaceId === lastWorkspaceId) return null;
+          lastWorkspaceId = workspaceId;
+          if (workspaceId === undefined || pendingId !== currentId) return null;
+          pendingId = undefined;
+          return { sessionId: currentId, workspaceId };
+        },
       };
-      window.setTimeout(run, 30);
-      window.setTimeout(run, 220);
-      window.setTimeout(run, 480);
+    }
+
+    let revealSerial = 0;
+    let revealTimers = [];
+    let lastReveal = { key: '', at: 0 };
+
+    /** Cancel pending reveal ticks (a newer reveal or plugin disposal). */
+    function cancelWorkspaceReveal() {
+      revealSerial += 1;
+      for (const timer of revealTimers) window.clearTimeout(timer);
+      revealTimers = [];
+    }
+
+    function scheduleRevealTick(fn, delay) {
+      const timer = window.setTimeout(() => {
+        revealTimers = revealTimers.filter((other) => other !== timer);
+        fn();
+      }, delay);
+      revealTimers.push(timer);
+    }
+
+    /**
+     * Scroll the workspace browser to one session row, expanding its group
+     * (and nested ancestor groups) first, then briefly mark the workspace
+     * header and session row. Duplicate requests within one animation coalesce.
+     */
+    function revealInWorkspace(sessionId, workspaceId, workspaces) {
+      if (sessionId === undefined || sessionId === null) return;
+      const key = String(sessionId) + '|' + (workspaceId == null ? '' : String(workspaceId));
+      const now = Date.now();
+      if (key === lastReveal.key && now - lastReveal.at < 1200) return;
+      lastReveal = { key, at: now };
+      cancelWorkspaceReveal();
+      const serial = revealSerial;
+      const ancestors = workspaceAncestorIds(workspaces, workspaceId);
+      const clicked = new Set();
+      const delays = [0, 60, 140, 260, 420, 640, 900, 1250];
+      const maxAttempts = 16;
+      let overflowClicks = 0;
+      let done = false;
+      const finish = () => {
+        done = true;
+        for (const timer of revealTimers) window.clearTimeout(timer);
+        revealTimers = [];
+      };
+      const tick = (index) => {
+        if (done || serial !== revealSerial) return;
+        const finalTick = index >= maxAttempts - 1;
+        const again = () => {
+          if (finalTick) return;
+          const next = index + 1;
+          const delay = next < delays.length ? delays[next] : 160;
+          scheduleRevealTick(() => tick(next), delay);
+        };
+        const header = workspaceId == null ? null : findWorkspaceRow('workspace:' + workspaceId);
+        if (header == null && workspaceId != null && document.querySelector('[data-row-key^="workspace:"]') !== null) {
+          // Nested tree: a collapsed ancestor may still hide this workspace row.
+          for (const ancestorId of ancestors) {
+            const ancestor = findWorkspaceRow('workspace:' + ancestorId);
+            if (ancestor == null) continue;
+            if (ancestor.getAttribute('aria-expanded') === 'false') {
+              const id = 'workspace:' + ancestorId;
+              if (!clicked.has(id)) { clicked.add(id); ancestor.click(); again(); return; }
+              if (!finalTick) { again(); return; }
+            }
+          }
+          if (!finalTick) { again(); return; }
+        }
+        if (header != null && header.getAttribute('aria-expanded') === 'false') {
+          const id = 'workspace:' + workspaceId;
+          if (!clicked.has(id)) { clicked.add(id); header.click(); again(); return; }
+          if (!finalTick) { again(); return; }
+        }
+        const row = findWorkspaceRow('session:' + sessionId);
+        if (row == null) {
+          // A session deeper than the group's "show more" watermark: raise it.
+          const overflow = workspaceId == null ? null : findWorkspaceRow('overflow:' + workspaceId);
+          if (overflow != null && overflow.getAttribute('aria-expanded') === 'false'
+            && index >= 3 && overflowClicks < 8) {
+            overflowClicks += 1;
+            overflow.click();
+            again();
+            return;
+          }
+          if (finalTick) {
+            if (header != null) {
+              header.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+              flashRow(header);
+            }
+            finish();
+            return;
+          }
+          again();
+          return;
+        }
+        // Keep the workspace heading in view first, then the session row itself.
+        if (header != null) header.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        row.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        if (header != null) flashRow(header);
+        flashRow(row);
+        finish();
+      };
+      scheduleRevealTick(() => tick(0), delays[0]);
     }
 
     function flashRow(row) {
       try {
+        if (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
         const accent = getComputedStyle(document.documentElement).getPropertyValue('--dsw-alias-brand-primary').trim() || 'Highlight';
         row.animate([
           { outline: '1px solid ' + accent, outlineOffset: '-1px' },
@@ -754,7 +983,7 @@ window.__ModuleLoader__.load({
                   },
                   onClick: () => {
                     if (typeof openSession === 'function') openSession(row.id);
-                    revealInWorkspace(row.id, row.workspaceId);
+                    revealInWorkspace(row.id, row.workspaceId, workspaces);
                   },
                   onContextMenu: (e) => {
                     e.preventDefault();
@@ -766,7 +995,7 @@ window.__ModuleLoader__.load({
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
                       if (typeof openSession === 'function') openSession(row.id);
-                      revealInWorkspace(row.id, row.workspaceId);
+                      revealInWorkspace(row.id, row.workspaceId, workspaces);
                     }
                   },
                 };
@@ -2475,7 +2704,13 @@ window.__ModuleLoader__.load({
     }
 
     const sessionSearchPlugin = createSessionSearchPlugin(require)
-    factory.test = { sessionSearch: createSessionSearchPlugin.test }
+    factory.test = {
+      sessionSearch: createSessionSearchPlugin.test,
+      locate: {
+        folderPathKey, owningParentFolder, workspaceAncestorIds, owningWorkspaceOf,
+        selectCurrentRowSession, createLocationTracker, revealInWorkspace, cancelWorkspaceReveal,
+      },
+    }
 
     return {
       inject: [...new Set(['slots', 'locale', 'contextMenus', 'sessions', 'workspaces', ...sessionSearchPlugin.inject])],
@@ -2497,8 +2732,8 @@ window.__ModuleLoader__.load({
         // Right-click menu actions composed by this plugin: new session in the
         // owning workspace, plus open the session's workspace folder.
         const t = ctx.locale.bind(NS);
-        const sessionsService = ctx.get('sessions');
-        const workspacesService = ctx.get('workspaces');
+        const sessionsService = ctx.get('sessions') ?? ctx.sessions;
+        const workspacesService = ctx.get('workspaces') ?? ctx.workspaces;
         const renameStore = createRenameStore();
         const revealStore = createRevealStore();
         const revealSession = (sessionId) => {
@@ -2510,8 +2745,35 @@ window.__ModuleLoader__.load({
             : undefined;
           const workspaceId = owning && owning.workspaceId;
           revealStore.request(sessionId, workspaceId);
-          revealInWorkspace(sessionId, workspaceId);
+          revealInWorkspace(sessionId, workspaceId, items);
         };
+        // Locate the current workspace/session in the left workspace tree when a
+        // new session is created or the selection moves to another workspace.
+        ctx.effect(() => {
+          const sessionList = sessionsService && sessionsService.list;
+          const workspaceList = workspacesService && workspacesService.list;
+          if (sessionList == null || typeof sessionList.getSnapshot !== 'function'
+            || typeof sessionList.subscribe !== 'function') return undefined;
+          const tracker = createLocationTracker();
+          const locate = () => {
+            const workspaceState = workspaceList != null && typeof workspaceList.getSnapshot === 'function'
+              ? workspaceList.getSnapshot()
+              : undefined;
+            const request = tracker.update(sessionList.getSnapshot(), workspaceState);
+            if (request == null) return;
+            revealInWorkspace(request.sessionId, request.workspaceId, workspaceState && workspaceState.items);
+          };
+          const stopSessions = sessionList.subscribe(locate);
+          const stopWorkspaces = workspaceList != null && typeof workspaceList.subscribe === 'function'
+            ? workspaceList.subscribe(locate)
+            : undefined;
+          locate();
+          return () => {
+            if (typeof stopSessions === 'function') stopSessions();
+            if (typeof stopWorkspaces === 'function') stopWorkspaces();
+          };
+        }, 'recent-sessions: locate current position in workspace tree');
+        ctx.effect(() => () => cancelWorkspaceReveal(), 'recent-sessions: cancel workspace reveal');
         const renameSession = async (sessionId, title) => {
           if (sessionsService == null || typeof sessionsService.using !== 'function') throw new Error('sessions service unavailable');
           const result = await sessionsService.using(sessionId, { source: 'workspaceOperation' }, (reference) => reference.binding.session.rename(title));

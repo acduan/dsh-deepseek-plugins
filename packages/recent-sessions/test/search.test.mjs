@@ -8,10 +8,22 @@ import { fileURLToPath } from 'node:url'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const source = fs.readFileSync(path.join(root, 'client.js'), 'utf8')
 let entry
-vm.runInNewContext(source, {
-  window: { __ModuleLoader__: { load(value) { entry = value } } },
+const scheduledTimers = []
+const sandbox = {
+  window: {
+    __ModuleLoader__: { load(value) { entry = value } },
+    setTimeout(callback, delay) { scheduledTimers.push(callback); return scheduledTimers.length },
+    clearTimeout() {},
+  },
   console,
-})
+  document: {
+    querySelectorAll() { return [] },
+    querySelector() { return null },
+    documentElement: {},
+  },
+  getComputedStyle() { return { getPropertyValue() { return 'Highlight' } } },
+}
+vm.runInNewContext(source, sandbox)
 const reactStub = {
   createElement: () => null,
   memo: component => component,
@@ -26,13 +38,46 @@ const reactStub = {
 }
 const plugin = entry.factory(() => reactStub)
 const api = entry.factory.test.sessionSearch
+const locate = entry.factory.test.locate
 const plain = value => JSON.parse(JSON.stringify(value))
 const translate = (key, vars) => vars === undefined ? key : `${key}:${JSON.stringify(vars)}`
+
+function makeTreeRow(key, attrs = {}) {
+  return {
+    attributes: { 'data-row-key': key, ...attrs },
+    clicks: 0,
+    scrolls: [],
+    animations: 0,
+    getAttribute(name) { return this.attributes[name] ?? null },
+    setAttribute(name, value) { this.attributes[name] = String(value) },
+    click() {
+      this.clicks += 1
+      if (this.onClick) this.onClick()
+    },
+    scrollIntoView(options) { this.scrolls.push(options) },
+    animate() { this.animations += 1; return {} },
+  }
+}
+
+function createTreeDocument(tree) {
+  return {
+    querySelectorAll(selector) {
+      return selector === '[data-row-key]' ? [...tree.values()] : []
+    },
+    querySelector(selector) {
+      if (selector === '[data-row-key^="workspace:"]') {
+        return [...tree.keys()].some(key => key.startsWith('workspace:')) ? {} : null
+      }
+      return null
+    },
+    documentElement: {},
+  }
+}
 
 test('manifest declares client, display resources, and shortcut injection', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
   assert.equal(manifest.name, '@local/recent-sessions')
-  assert.equal(manifest.version, '1.4.0')
+  assert.equal(manifest.version, '1.5.0')
   assert.equal(manifest.exports['./client'], './client.js')
   assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml')
   assert.ok(manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-workspace'))
@@ -365,4 +410,281 @@ test('apply registers Ctrl+F as a fixed action and opens the search controller o
   assert.equal(recentInjected.revealStore.get().sessionId, 's1')
   recentInjected.openSearch()
   assert.equal(injected.controller.getSnapshot().open, true)
+})
+
+test('workspace ancestry mirrors the host nested tree and owning workspace follows membership', () => {
+  const items = [
+    { workspaceId: 'p', path: 'E:\\work', sessionIds: ['s-root'] },
+    { workspaceId: 'c', path: 'E:\\work\\sub', sessionIds: ['s-mid'] },
+    { workspaceId: 'g', path: 'E:\\work\\sub\\leaf', sessionIds: ['s-leaf'] },
+    { workspaceId: 'other', path: 'E:\\work\\sub2', sessionIds: ['s-other'] },
+  ]
+  assert.equal(locate.folderPathKey('E:\\work\\sub\\'), 'E:/work/sub')
+  assert.equal(locate.folderPathKey('/home/me/project/'), '/home/me/project')
+  assert.equal(locate.owningParentFolder('E:\\work\\sub\\leaf', ['E:\\work', 'E:\\work\\sub']), 'E:\\work\\sub')
+  assert.deepEqual(plain(locate.workspaceAncestorIds(items, 'g')), ['p', 'c'])
+  assert.deepEqual(plain(locate.workspaceAncestorIds(items, 'p')), [])
+  assert.deepEqual(plain(locate.workspaceAncestorIds({ items }, 'other')), ['p'])
+  assert.deepEqual(plain(locate.workspaceAncestorIds([
+    { workspaceId: 'a', path: '/home/me' }, { workspaceId: 'b', path: '/home/me/app' },
+  ], 'b')), ['a'])
+  assert.equal(locate.owningWorkspaceOf(items, 's-leaf'), 'g')
+  assert.equal(locate.owningWorkspaceOf({ items }, 'missing'), undefined)
+})
+
+test('workspace tree locator maps the main view to its listed row, including subagent ancestors', () => {
+  const state = {
+    ids: ['parent', 'child', 'side'],
+    byId: {
+      parent: { id: 'parent', retainedBy: { mainView: 0 }, origin: 'user' },
+      child: { id: 'child', parentId: 'parent', origin: 'subagent', retainedBy: { mainView: 1 } },
+      side: { id: 'side', parentId: 'parent', origin: 'side', retainedBy: {} },
+    },
+  }
+  assert.equal(locate.selectCurrentRowSession(state), 'parent')
+  assert.equal(locate.selectCurrentRowSession({
+    ids: ['plain'],
+    byId: { plain: { id: 'plain', retainedBy: { mainView: 1 }, origin: 'user' } },
+  }), 'plain')
+  // A retained subagent outside the Host list still maps to its listed ancestor.
+  assert.equal(locate.selectCurrentRowSession({
+    ids: [],
+    byId: {
+      parent: { id: 'parent', retainedBy: { mainView: 0 }, origin: 'user' },
+      hiddenChild: { id: 'hiddenChild', parentId: 'parent', origin: 'subagent', retainedBy: { mainView: 1 } },
+    },
+  }), 'parent')
+  assert.equal(locate.selectCurrentRowSession({ ids: [], byId: {} }), undefined)
+})
+
+test('location tracker reveals only new blank sessions and workspace switches', () => {
+  const workspaces = [
+    { workspaceId: 'wa', sessionIds: ['a1', 'a2', 'blankA'] },
+    { workspaceId: 'wb', sessionIds: ['b1', 'blankB'] },
+  ]
+  const makeState = (currentId, rows) => {
+    const byId = {}
+    for (const [id, row] of Object.entries(rows)) byId[id] = { id, retainedBy: {}, ...row }
+    if (currentId !== undefined) byId[currentId] = { ...byId[currentId], retainedBy: { mainView: 1 } }
+    return { ids: Object.keys(rows), byId }
+  }
+  const tracker = locate.createLocationTracker()
+  // The initial selection never moves the tree.
+  assert.equal(tracker.update(makeState('a1', { a1: { blank: false, origin: 'user' } }), workspaces), null)
+  // Opening an ordinary session in the same workspace leaves the scroll position alone.
+  assert.equal(tracker.update(makeState('a2', { a1: { blank: false }, a2: { blank: false } }), workspaces), null)
+  // Switching workspace locates the new selection.
+  assert.deepEqual(
+    plain(tracker.update(makeState('b1', { a2: { blank: false }, b1: { blank: false } }), workspaces)),
+    { sessionId: 'b1', workspaceId: 'wb' })
+  // A new blank session locates even inside the same workspace.
+  assert.deepEqual(
+    plain(tracker.update(makeState('blankB', { b1: { blank: false }, blankB: { blank: true } }), workspaces)),
+    { sessionId: 'blankB', workspaceId: 'wb' })
+  // A transient selection-less snapshot does not reset the tracker.
+  assert.equal(tracker.update({ ids: [], byId: {} }, workspaces), null)
+  assert.equal(tracker.update(makeState('blankB', { blankB: { blank: true } }), workspaces), null)
+})
+
+test('location tracker waits for workspace membership to resolve', () => {
+  const tracker = locate.createLocationTracker()
+  const stateA = {
+    ids: ['a1'],
+    byId: { a1: { id: 'a1', blank: false, retainedBy: { mainView: 1 } } },
+  }
+  assert.equal(tracker.update(stateA, [{ workspaceId: 'wa', sessionIds: ['a1'] }]), null)
+  const newBlank = {
+    ids: ['a1', 'newBlank'],
+    byId: {
+      a1: { id: 'a1', blank: false, retainedBy: {} },
+      newBlank: { id: 'newBlank', blank: true, retainedBy: { mainView: 1 } },
+    },
+  }
+  // The new blank appears before the workspace list includes it.
+  const pending = tracker.update(newBlank, [{ workspaceId: 'wa', sessionIds: ['a1'] }])
+  assert.equal(pending.sessionId, 'newBlank')
+  assert.equal(pending.workspaceId, undefined)
+  // Once the workspace list updates, the workspace header can be located too.
+  assert.deepEqual(
+    plain(tracker.update(newBlank, [
+      { workspaceId: 'wa', sessionIds: ['a1'] },
+      { workspaceId: 'wb', sessionIds: ['newBlank'] },
+    ])),
+    { sessionId: 'newBlank', workspaceId: 'wb' })
+  assert.equal(tracker.update(newBlank, [
+    { workspaceId: 'wa', sessionIds: ['a1'] },
+    { workspaceId: 'wb', sessionIds: ['newBlank'] },
+  ]), null)
+})
+
+test('location tracker waits for ready baselines and reveals the first session on an empty install', () => {
+  // Fresh install: the lists settle empty, then the first created blank must be located.
+  const tracker = locate.createLocationTracker()
+  assert.equal(tracker.update({ phase: 'pending', ids: [], byId: {} }, { phase: 'pending', items: [] }), null)
+  assert.equal(tracker.update({ phase: 'ready', ids: [], byId: {} }, { phase: 'ready', items: [] }), null)
+  const created = {
+    phase: 'ready',
+    ids: ['blank'],
+    byId: { blank: { id: 'blank', blank: true, retainedBy: { mainView: 1 } } },
+  }
+  const createdWorkspaces = { phase: 'ready', items: [{ workspaceId: 'w1', sessionIds: ['blank'] }] }
+  assert.deepEqual(plain(tracker.update(created, createdWorkspaces)), { sessionId: 'blank', workspaceId: 'w1' })
+
+  // A restored selection arriving while the lists are pending seeds the baseline without scrolling.
+  const restored = locate.createLocationTracker()
+  const restoredState = {
+    phase: 'ready',
+    ids: ['restored'],
+    byId: { restored: { id: 'restored', blank: true, retainedBy: { mainView: 1 } } },
+  }
+  const restoredWorkspaces = { phase: 'ready', items: [{ workspaceId: 'w1', sessionIds: ['restored'] }] }
+  assert.equal(restored.update({ phase: 'pending', ids: [], byId: {} }, { phase: 'pending', items: [] }), null)
+  assert.equal(restored.update(restoredState, { phase: 'pending', items: [] }), null)
+  assert.equal(restored.update(restoredState, restoredWorkspaces), null)
+  // A later switch to another workspace is located normally.
+  assert.deepEqual(plain(restored.update({
+    phase: 'ready',
+    ids: ['restored', 'otherBlank'],
+    byId: {
+      restored: { id: 'restored', blank: true, retainedBy: {} },
+      otherBlank: { id: 'otherBlank', blank: true, retainedBy: { mainView: 1 } },
+    },
+  }, {
+    phase: 'ready',
+    items: [
+      { workspaceId: 'w1', sessionIds: ['restored'] },
+      { workspaceId: 'w2', sessionIds: ['otherBlank'] },
+    ],
+  })), { sessionId: 'otherBlank', workspaceId: 'w2' })
+
+  // A baseline whose workspace membership resolves after the baseline is not revealed on startup.
+  const late = locate.createLocationTracker()
+  assert.equal(late.update(restoredState, { phase: 'ready', items: [] }), null)
+  assert.equal(late.update(restoredState, restoredWorkspaces), null)
+})
+
+test('apply locates a newly created session in the workspace tree', () => {
+  const tree = new Map()
+  const previousDocument = sandbox.document
+  sandbox.document = createTreeDocument(tree)
+  const header = makeTreeRow('workspace:wb', { 'aria-expanded': 'false' })
+  const row = makeTreeRow('session:blank-b')
+  header.onClick = () => {
+    header.setAttribute('aria-expanded', 'true')
+    tree.set('session:blank-b', row)
+  }
+  tree.set('workspace:wb', header)
+  const sessionListeners = new Set()
+  const workspaceListeners = new Set()
+  let sessionsState = {
+    ids: ['a1'],
+    byId: { a1: { id: 'a1', blank: false, retainedBy: { mainView: 1 } } },
+    phase: 'ready',
+    projectionsBySession: {},
+  }
+  let workspacesState = {
+    items: [
+      { workspaceId: 'wa', title: 'A', path: 'E:\\a', sessionIds: ['a1'] },
+      { workspaceId: 'wb', title: 'B', path: 'E:\\b', sessionIds: ['blank-b'] },
+    ],
+  }
+  const ctx = {
+    get() { return undefined },
+    effect(fn) { calls.push(['effect', fn]); return fn() },
+    locale: {
+      bind() { return translate },
+      register(ns, dicts) { calls.push(['locale', ns, Object.keys(dicts)]); return () => {} },
+    },
+    sessions: {
+      binding: () => undefined,
+      searchStream: () => ({ async *[Symbol.asyncIterator]() {} }),
+      list: {
+        getSnapshot: () => sessionsState,
+        subscribe(listener) { sessionListeners.add(listener); return () => sessionListeners.delete(listener) },
+      },
+    },
+    workspaces: {
+      list: {
+        getSnapshot: () => workspacesState,
+        subscribe(listener) { workspaceListeners.add(listener); return () => workspaceListeners.delete(listener) },
+      },
+    },
+    uiConversation: { binding: () => { throw new Error('unused') } },
+    uiWorkspace: { openSession() {}, startSession() {}, pickDirectory: async () => null, openWorkspace: async () => {} },
+    slots: {
+      inject(name, callback) { calls.push(['inject', name]); callback() },
+      register(options) { calls.push(['register', options]); return () => {} },
+    },
+    shortcuts: {
+      platform: 'windows',
+      describeBinding() { return { binding: { code: 'KeyF', modifiers: ['control'] }, keys: ['Ctrl', 'F'], issue: null, conflicts: [] } },
+      registerFixed() { return () => {} },
+      observeFixedInput() { return () => {} },
+    },
+    layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }) } },
+  }
+  const calls = []
+  try {
+    plugin.apply(ctx)
+    assert.equal(header.clicks, 0)
+    // Startup selection is not a reveal trigger.
+    assert.equal(scheduledTimers.length, 0)
+    sessionsState = {
+      ids: ['a1', 'blank-b'],
+      byId: {
+        a1: { id: 'a1', blank: false, retainedBy: {} },
+        'blank-b': { id: 'blank-b', blank: true, retainedBy: { mainView: 1 } },
+      },
+      phase: 'ready',
+      projectionsBySession: {},
+    }
+    for (const listener of sessionListeners) listener()
+    assert.ok(scheduledTimers.length > 0)
+    while (scheduledTimers.length > 0) {
+      const next = scheduledTimers.shift()
+      next()
+    }
+    assert.equal(header.clicks, 1)
+    assert.equal(header.getAttribute('aria-expanded'), 'true')
+    assert.equal(row.scrolls.length, 1)
+    assert.ok(row.animations >= 1)
+    assert.ok(header.animations >= 1)
+  } finally {
+    locate.cancelWorkspaceReveal()
+    sandbox.document = previousDocument
+  }
+})
+
+test('reveal expands the overflow control and scrolls to a deep session row', () => {
+  const tree = new Map()
+  const header = makeTreeRow('workspace:deep-ws', { 'aria-expanded': 'true' })
+  const row = makeTreeRow('session:deep-session')
+  const overflow = makeTreeRow('overflow:deep-ws', { 'aria-expanded': 'false' })
+  overflow.onClick = () => {
+    overflow.setAttribute('aria-expanded', 'true')
+    tree.set('session:deep-session', row)
+  }
+  tree.set('workspace:deep-ws', header)
+  tree.set('overflow:deep-ws', overflow)
+  const previousDocument = sandbox.document
+  sandbox.document = createTreeDocument(tree)
+  try {
+    locate.revealInWorkspace('deep-session', 'deep-ws', [
+      { workspaceId: 'deep-ws', path: 'E:\\deep', sessionIds: ['deep-session'] },
+    ])
+    while (scheduledTimers.length > 0) {
+      const next = scheduledTimers.shift()
+      next()
+    }
+    assert.equal(overflow.clicks, 1)
+    assert.equal(row.scrolls.length, 1)
+    assert.ok(row.animations >= 1)
+    assert.ok(header.animations >= 1)
+    // Duplicate requests within one animation coalesce.
+    locate.revealInWorkspace('deep-session', 'deep-ws', [])
+    assert.equal(scheduledTimers.length, 0)
+  } finally {
+    locate.cancelWorkspaceReveal()
+    sandbox.document = previousDocument
+  }
 })
