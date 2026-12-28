@@ -1,6 +1,6 @@
 {
   "name": "@local/recent-sessions",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "type": "module",
   "description": "Collapsible recent-sessions list plus Ctrl+F conversation search with categorized current-conversation results.",

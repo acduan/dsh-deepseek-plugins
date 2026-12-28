@@ -242,6 +242,21 @@ window.__ModuleLoader__.load({
       };
     }
 
+    /** Observable request used to reveal one session in the recent list. */
+    function createRevealStore() {
+      let value = null;
+      let nonce = 0;
+      const listeners = new Set();
+      return {
+        get: () => value,
+        request: (sessionId, workspaceId) => {
+          value = { sessionId, workspaceId, nonce: ++nonce };
+          for (const listener of listeners) listener();
+        },
+        subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
+      };
+    }
+
     /** Native drag data type a Session row sets to its Session id (DSH 0.3+). */
     const SESSION_DRAG_TYPE = 'application/x-dsh-session';
 
@@ -304,13 +319,18 @@ window.__ModuleLoader__.load({
 
     /** Scroll the workspace browser to one session row (expanding its group if needed). */
     function revealInWorkspace(sessionId, workspaceId) {
+      let done = false;
       const scroll = () => {
+        if (done) return true;
         const row = findWorkspaceRow('session:' + sessionId);
         if (!row) return false;
+        done = true;
         row.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        flashRow(row);
         return true;
       };
       const run = () => {
+        if (done) return;
         if (scroll()) return;
         if (!workspaceId) return;
         const header = findWorkspaceRow('workspace:' + workspaceId);
@@ -322,6 +342,17 @@ window.__ModuleLoader__.load({
       };
       window.setTimeout(run, 30);
       window.setTimeout(run, 220);
+      window.setTimeout(run, 480);
+    }
+
+    function flashRow(row) {
+      try {
+        const accent = getComputedStyle(document.documentElement).getPropertyValue('--dsw-alias-brand-primary').trim() || 'Highlight';
+        row.animate([
+          { outline: '1px solid ' + accent, outlineOffset: '-1px' },
+          { outline: '1px solid transparent', outlineOffset: '-1px' },
+        ], { duration: 1500, easing: 'ease-out' });
+      } catch (_e) { /* reveal still scrolls the row */ }
     }
 
     /** Read the current visible title for one session summary. */
@@ -449,6 +480,7 @@ window.__ModuleLoader__.load({
       const openSession = props.openSession;
       const openMenu = props.openMenu;
       const openSearch = props.openSearch;
+      const revealStore = props.revealStore;
       const renameStore = props.renameStore;
       const renameSession = props.renameSession;
       const tw = typeof props.tw === 'function' ? props.tw : (key) => key;
@@ -462,7 +494,10 @@ window.__ModuleLoader__.load({
       const [renameBusy, setRenameBusy] = React.useState(false);
       const [renameError, setRenameError] = React.useState('');
       const [draggingId, setDraggingId] = React.useState(null);
+      const [revealRequest, setRevealRequest] = React.useState(revealStore ? revealStore.get() : null);
       const listRef = React.useRef(null);
+      const seenRevealRef = React.useRef(0);
+      const scrolledRevealRef = React.useRef(0);
       const dragPreview = React.useMemo(() => createRowDragPreview(), []);
 
       React.useEffect(() => () => dragPreview.clear(), [dragPreview]);
@@ -472,6 +507,18 @@ window.__ModuleLoader__.load({
         setRenameState(renameStore.get());
         return renameStore.subscribe(() => setRenameState(renameStore.get()));
       }, [renameStore]);
+
+      React.useEffect(() => {
+        if (!revealStore) return undefined;
+        setRevealRequest(revealStore.get());
+        return revealStore.subscribe(() => setRevealRequest(revealStore.get()));
+      }, [revealStore]);
+
+      React.useEffect(() => {
+        if (!revealRequest || revealRequest.nonce === seenRevealRef.current) return;
+        seenRevealRef.current = revealRequest.nonce;
+        setCollapsed(false);
+      }, [revealRequest]);
 
       React.useEffect(() => {
         if (renameState) {
@@ -630,6 +677,24 @@ window.__ModuleLoader__.load({
         list.scrollTop = Math.max(0, next);
       }, [currentId, collapsed, rows.length, rect]);
 
+      // A global search jump can target the already-current session; scroll
+      // and briefly mark its recent-list row even when selection did not change.
+      React.useEffect(() => {
+        if (!revealRequest || revealRequest.nonce !== seenRevealRef.current
+          || revealRequest.nonce === scrolledRevealRef.current || collapsed) return undefined;
+        const timer = window.setTimeout(() => {
+          const list = listRef.current;
+          if (!list) return;
+          const row = Array.from(list.querySelectorAll('[data-rs-id]'))
+            .find((element) => element.getAttribute('data-rs-id') === revealRequest.sessionId);
+          if (!row) return;
+          scrolledRevealRef.current = revealRequest.nonce;
+          row.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          flashRow(row);
+        }, 60);
+        return () => window.clearTimeout(timer);
+      }, [revealRequest, collapsed, rows.length]);
+
       const header = h('div', { className: 'rsx-head' },
         h('button', {
           type: 'button',
@@ -653,13 +718,15 @@ window.__ModuleLoader__.load({
           },
         }, h(SearchGlyph)));
 
+      const revealIndex = revealRequest ? rows.findIndex((row) => row.id === revealRequest.sessionId) : -1;
+      const recentVisibleCount = Math.max(100, revealIndex + 1);
       const listHeight = Math.max(48, panelHeight - 36);
       let body = null;
       if (!collapsed) {
         body = rows.length === 0
           ? h('div', { className: 'rsx-empty', style: { height: listHeight + 'px' } }, t('empty'))
           : h('div', { className: 'rsx-list', role: 'tree', ref: listRef, style: { height: listHeight + 'px' }, onScroll: () => setTip(null) },
-              rows.slice(0, 100).map((row) => {
+              rows.slice(0, recentVisibleCount).map((row) => {
                 const primary = row.statuses[0];
                 const baseProps = {
                   'data-rs-id': row.id,
@@ -857,6 +924,7 @@ window.__ModuleLoader__.load({
       'result.next': '下一个',
       'result.retry': '重试',
       'result.turn': '第 {turn} 轮',
+      'result.workspaceMatch': '工作区匹配',
       'kind.user': '你',
       'kind.assistant': '助手',
       'kind.tool': '工具',
@@ -938,6 +1006,7 @@ window.__ModuleLoader__.load({
       'result.next': 'Next',
       'result.retry': 'Retry',
       'result.turn': 'turn {turn}',
+      'result.workspaceMatch': 'Workspace match',
       'kind.user': 'You',
       'kind.assistant': 'Assistant',
       'kind.tool': 'Tool',
@@ -1355,10 +1424,12 @@ window.__ModuleLoader__.load({
           if (idLower.includes(term)) score += 0.25
         }
         const updatedAt = typeof row.updatedAt === 'number' ? row.updatedAt : 0
+        const workspaceMatch = terms.every(term => workspaceLower.includes(term))
         results.push({
           sessionId: id,
           title,
           workspace,
+          workspaceMatch,
           updatedAt,
           score,
           source: 'meta',
@@ -1665,7 +1736,7 @@ window.__ModuleLoader__.load({
 
     const SearchPanel = memo(function SearchPanel(props) {
       const {
-        useSessions, useWorkspaces, getChat, searchSessions, openSession, newSession, openFolder,
+        useSessions, useWorkspaces, getChat, searchSessions, openSession, newSession, openFolder, revealSession,
         currentSessionId, focusToken, onClose, platform, t,
       } = props
       const dialogRef = useRef(null)
@@ -1946,16 +2017,22 @@ window.__ModuleLoader__.load({
         preserveHighlightRef.current = false
         clearDocumentHighlight()
         onClose()
-        try { openSession(result.sessionId) } catch (error) { console.warn('session-search: open failed', error) }
-      }, [onClose, openSession])
+        try {
+          openSession(result.sessionId)
+          if (typeof revealSession === 'function') revealSession(result.sessionId)
+        } catch (error) { console.warn('session-search: open failed', error) }
+      }, [onClose, openSession, revealSession])
 
       const activateRecent = useCallback((result) => {
         if (result === undefined) return
         preserveHighlightRef.current = false
         clearDocumentHighlight()
         onClose()
-        try { openSession(result.sessionId) } catch (error) { console.warn('session-search: open failed', error) }
-      }, [onClose, openSession])
+        try {
+          openSession(result.sessionId)
+          if (typeof revealSession === 'function') revealSession(result.sessionId)
+        } catch (error) { console.warn('session-search: open failed', error) }
+      }, [onClose, openSession, revealSession])
 
       const onInputKeyDown = useCallback((event) => {
         if (event.isComposing) return
@@ -2172,7 +2249,10 @@ window.__ModuleLoader__.load({
             h('span', null, remoteLoading ? t('status.searching') : t('status.global', { count: allResults.length }))),
           h('div', { id: resultsId, role: 'listbox', 'aria-label': t('status.global', { count: allResults.length }) }, allResults.map((result, index) => {
             const showSnippet = typeof result.snippet === 'string' && result.snippet !== ''
-            const meta = [result.workspace, relativeTime(result.updatedAt, t)].filter(Boolean).join(' · ')
+            const workspaceText = typeof result.workspace === 'string' ? result.workspace : ''
+            const timeText = relativeTime(result.updatedAt, t)
+            const workspaceRanges = workspaceText === '' ? [] : findRanges(workspaceText, terms)
+            const showWorkspaceMatch = !showSnippet && result.workspaceMatch === true
             return h('button', {
               key: result.sessionId,
               type: 'button',
@@ -2186,9 +2266,15 @@ window.__ModuleLoader__.load({
               h('span', { className: 'ssx-row-icon' }, h(Icon, { name: result.source === 'content' ? 'file-search' : 'chat', size: 15 })),
               h('span', { className: 'ssx-row-main' },
                 h('span', { className: 'ssx-row-title' }, result.title),
-                showSnippet && h('span', { className: 'ssx-row-sub' },
-                  h(HighlightedText, { text: result.snippet, ranges: result.ranges }))),
-              meta !== '' && h('span', { className: 'ssx-row-meta' }, meta),
+                showSnippet
+                  ? h('span', { className: 'ssx-row-sub' },
+                    h(HighlightedText, { text: result.snippet, ranges: result.ranges }))
+                  : showWorkspaceMatch && h('span', { className: 'ssx-row-sub' }, t('result.workspaceMatch'))),
+              (workspaceText !== '' || timeText !== '') && h('span', { className: 'ssx-row-meta' },
+                workspaceText !== '' && h('span', { className: 'ssx-row-workspace' },
+                  h(HighlightedText, { text: workspaceText, ranges: workspaceRanges })),
+                workspaceText !== '' && timeText !== '' && ' · ',
+                timeText),
               h('span', { className: 'ssx-row-enter', 'aria-hidden': true }, h(Icon, { name: 'arrow-right', size: 14 })))
           })),
           remoteUnavailable && h('div', { className: 'ssx-status-line' }, t('status.unavailable')),
@@ -2310,7 +2396,7 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'locale', 'shortcuts', 'layout', 'uiWorkspace', 'workspaces', 'sessions', 'uiConversation'],
       controller,
       openSearch: () => { controller.open() },
-      apply(ctx) {
+      apply(ctx, options = {}) {
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'session-search: locale')
         const NS_BOUND = ctx.locale.bind(NS)
         const getChat = (sessionId) => {
@@ -2341,6 +2427,7 @@ window.__ModuleLoader__.load({
           openSession,
           newSession,
           openFolder,
+          revealSession: options.revealSession,
           platform: ctx.shortcuts.platform,
         })
         const FIND = { code: 'KeyF', modifiers: ['primary'] }
@@ -2413,6 +2500,18 @@ window.__ModuleLoader__.load({
         const sessionsService = ctx.get('sessions');
         const workspacesService = ctx.get('workspaces');
         const renameStore = createRenameStore();
+        const revealStore = createRevealStore();
+        const revealSession = (sessionId) => {
+          const items = workspacesService && workspacesService.list
+            ? workspacesService.list.getSnapshot().items
+            : undefined;
+          const owning = Array.isArray(items)
+            ? items.find((workspace) => workspace && Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(sessionId))
+            : undefined;
+          const workspaceId = owning && owning.workspaceId;
+          revealStore.request(sessionId, workspaceId);
+          revealInWorkspace(sessionId, workspaceId);
+        };
         const renameSession = async (sessionId, title) => {
           if (sessionsService == null || typeof sessionsService.using !== 'function') throw new Error('sessions service unavailable');
           const result = await sessionsService.using(sessionId, { source: 'workspaceOperation' }, (reference) => reference.binding.session.rename(title));
@@ -2470,10 +2569,10 @@ window.__ModuleLoader__.load({
           id: 'local.recent-sessions',
           order: 50,
           locale: NS,
-          inject: () => ({ openSession, tw, openMenu, renameStore, renameSession, openSearch: sessionSearchPlugin.openSearch }),
+          inject: () => ({ openSession, tw, openMenu, renameStore, renameSession, revealStore, openSearch: sessionSearchPlugin.openSearch }),
         }, RecentSessionsPanel));
 
-        sessionSearchPlugin.apply(ctx)
+        sessionSearchPlugin.apply(ctx, { revealSession })
       },
     };
   },

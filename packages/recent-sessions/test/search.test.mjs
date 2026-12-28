@@ -32,7 +32,7 @@ const translate = (key, vars) => vars === undefined ? key : `${key}:${JSON.strin
 test('manifest declares client, display resources, and shortcut injection', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
   assert.equal(manifest.name, '@local/recent-sessions')
-  assert.equal(manifest.version, '1.3.0')
+  assert.equal(manifest.version, '1.4.0')
   assert.equal(manifest.exports['./client'], './client.js')
   assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml')
   assert.ok(manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-workspace'))
@@ -220,6 +220,25 @@ test('global metadata search ranks titles before path matches and recent list ex
   assert.deepEqual(recent.map(row => row.sessionId), ['s-path', 's-title', 's-old'])
 })
 
+test('global metadata search matches and marks workspace names even when the session title does not match', () => {
+  const list = {
+    ids: ['s1', 's2'],
+    byId: {
+      s1: { id: 's1', title: 'Other task', displayTitle: 'Other task', cwd: 'E:\\work\\x', updatedAt: 1000, blank: false, origin: 'user' },
+      s2: { id: 's2', title: '不同标题', displayTitle: '不同标题', cwd: 'E:\\work\\y', updatedAt: 2000, blank: false, origin: 'user' },
+    },
+  }
+  const workspaces = [
+    { workspaceId: 'w1', title: '西昌文旅大屏验证测试', path: 'E:\\work\\x', sessionIds: ['s1'] },
+    { workspaceId: 'w2', title: '其他工作区', path: 'E:\\work\\y', sessionIds: ['s2'] },
+  ]
+  const results = plain(api.searchMetadata(list, workspaces, new Set(), ['西昌文旅大屏验证测试'], translate))
+  assert.equal(results.length, 1)
+  assert.equal(results[0].sessionId, 's1')
+  assert.equal(results[0].workspaceMatch, true)
+  assert.equal(results[0].workspace, '西昌文旅大屏验证测试')
+})
+
 test('search stream items merge by session while preserving order; controller resets only on fresh open', () => {
   const merged = plain(api.mergeSearchItems(
     [{ sessionId: 'a', snippet: 'old a' }, { sessionId: 'b', snippet: 'b' }],
@@ -302,6 +321,7 @@ test('apply registers Ctrl+F as a fixed action and opens the search controller o
   const registration = calls.find(call => call[0] === 'register' && call[1].id === 'session-search')[1]
   const injected = registration.inject()
   assert.deepEqual(plain(injected.controller.getSnapshot()), { open: false, openCount: 0, focusCount: 0 })
+  assert.equal(typeof injected.revealSession, 'function')
 
   const input = {
     type: 'keydown',
@@ -340,6 +360,9 @@ test('apply registers Ctrl+F as a fixed action and opens the search controller o
   const recentRegistration = calls.find(call => call[0] === 'register' && call[1].id === 'local.recent-sessions')[1]
   const recentInjected = recentRegistration.inject()
   assert.equal(typeof recentInjected.openSearch, 'function')
+  assert.equal(typeof recentInjected.revealStore.request, 'function')
+  recentInjected.revealStore.request('s1', 'w1')
+  assert.equal(recentInjected.revealStore.get().sessionId, 's1')
   recentInjected.openSearch()
   assert.equal(injected.controller.getSnapshot().open, true)
 })
