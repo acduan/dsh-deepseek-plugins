@@ -2,7 +2,7 @@
   "name": "dsh-deepseek-plugins",
   "version": "0.1.0",
   "private": true,
-  "description": "DSH (DeepSeek Harness) custom bundle plugins: recent-sessions, token-daily-stats, Cross-Verification Mode, Theme Colors, Codex appearance theme, and Minimal+ preset.",
+  "description": "DSH (DeepSeek Harness) custom bundle plugins: recent-sessions, token-daily-stats, Codex appearance theme, Minimal+ preset, and Claude-style session trajectory.",
   "license": "MIT",
   "workspaces": [
     "packages/*"

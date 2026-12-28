@@ -70,7 +70,13 @@ test('the manifest declares a local bundle for the running DSH', () => {
   assert.equal(manifest.name, '@local/dsh-minimal-plus')
   assert.equal(manifest.private, true)
   assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml')
-  assert.equal(manifest.engines.dsh, '^0.3.0-rc.4')
+  assert.equal(manifest.engines.dsh, '^0.3.0-rc.4 || ^0.4.0-rc.1')
+  const anchor = installationAnchor()
+  if (anchor) {
+    const { satisfies } = createRequire(anchor)('semver')
+    const { version } = JSON.parse(fs.readFileSync(anchor, 'utf8'))
+    assert.ok(satisfies(version, manifest.engines.dsh), `Unsupported DSH ${version}`)
+  }
   assert.equal(manifest.exports['.'], './feedback.js')
   assert.equal(manifest.exports['./guard'], './index.js')
   assert.equal(manifest.exports['./client'], './client.js')

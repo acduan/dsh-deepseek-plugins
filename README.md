@@ -6,10 +6,9 @@
 packages/
   recent-sessions/       左侧栏“最近会话”面板
   token-daily-stats/     Token 用量统计（设置页）
-  cross-review/          交叉复核模式：预设 + 复核工具 + 模型设置页（单一插件）
-  dsh-bloom-color/       主题色（仅配色）：默认（DSH） + Bloom 15 套 + dsh-theme-palette 4 套 + 调色板切换器
   codex-theme/           Codex 外观：29 套 Codex 预设 + 三基色 + 对比度 + 字体（派生算法生成全部语义 token）
   minimal-plus/          极简+ · 执行效率守卫：自主规划、实时监护、Token 分析、项目记忆及安全止损
+  claude-style-trajectory/  Claude 风格会话轨迹：Thinking / Editing 分组头与 Claude Code 风格工具行
 ```
 
 ## 插件
@@ -33,30 +32,7 @@ packages/
 
 细节见 [packages/token-daily-stats/README.md](packages/token-daily-stats/README.md)。
 
-### 3) cross-review — `@local/dsh-cross-review`
-
-「交叉复核模式」的**单一** bundle 包，同时提供：
-
-- `cross-review` 主模式、`cross-review-internal` 内部只读预设；
-- `cross_review` / `cross_review_arbitrate` 工具与执行守卫；
-- **Settings → 交叉复核模式** 模型设置页（Host 路由 `/api/cross-review-config`）。
-
-默认复核模型为 **Hy4 · WorkBuddy**，默认裁决模型为 **GPT-6.1 Sol · PackyCode1**，可在设置页改为当前 DSH 任意可用模型。
-
-细节见 [packages/cross-review/README.md](packages/cross-review/README.md)。
-
-### 4) dsh-bloom-color — `@local/dsh-bloom-color`
-
-**主题色（仅配色）** bundle：把 [dsh-bloom-theme](https://github.com/webkubor/dsh-bloom-theme) 的主题色能力单独取出，并集成 [dsh-theme-palette](https://github.com/zuoyunlai/dsh-theme-palette) 的 4 套预设。
-
-- 配色选择含「默认（DSH 原色）」，外加 19 套配色：Bloom 莫兰迪 15 套（OKLCH）+ dsh-theme-palette 4 套（黑白 / 暖砂 / 靛蓝 / 苔绿）；
-- 覆盖宿主 `--dsw-alias-*` / `--dsw-specific-*` / `--dsw-static-*` 语义色 token，随宿主 `body[data-ds-dark-theme]` 自动明暗切换；
-- 右下角调色板切换器（分「系统 / Bloom · 莫兰迪 / dsh-theme-palette」三组），选择存 `localStorage`；
-- 纯前端配色：无遥测、无更新检测、无反馈/分享、无玻璃/星空/动效；Node 侧空实现、无网络请求。
-
-细节见 [packages/dsh-bloom-color/README.md](packages/dsh-bloom-color/README.md)。
-
-### 5) codex-theme — `@local/dsh-codex-theme`
+### 3) codex-theme — `@local/dsh-codex-theme`
 
 **Codex 外观主题**：把 Codex 桌面端的外观模型移植到 DSH。
 
@@ -69,7 +45,7 @@ packages/
 
 细节见 [packages/codex-theme/README.md](packages/codex-theme/README.md)。
 
-### 6) minimal-plus — `@local/dsh-minimal-plus`
+### 4) minimal-plus — `@local/dsh-minimal-plus`
 
 **极简+ · 执行效率守卫 v0.12.5** 是独立预设 `minimal-plus`，不改变内置极简模式。以 v0.11.0 为基础，仅增加历史预算自适应校准。
 
@@ -84,6 +60,17 @@ packages/
 - 不加入标准模式的 `read` / `write` / `edit` / `apply_patch`、文件搜索、Web、任务、待办、子代理等工具。
 
 详见[使用说明](packages/minimal-plus/README.md)与[更新日志](packages/minimal-plus/CHANGELOG.md)。
+
+### 5) claude-style-trajectory — `@local/dsh-claude-style-trajectory`
+
+**Claude 风格会话轨迹**：把 DSH 的会话过程改为 Claude Code 的呈现方式，同时保留宿主原有的工具详情。
+
+- **流程分组头**：显示 Claude 风格的三点指示、当前活动与耗时（如 `Thinking 1m 15s`、`Editing build_docx.js 2m 35s`，完成后 `Worked for 4m 22s` / `Thought for 4m 22s`）；
+- **工具行**：Claude Code 风格的动词摘要（Searching / Reading / Creating / Editing / Running skill 等），保留文件摘要、差异统计与宿主工具详情；
+- **思考行**：进行中显示 `✻ Thinking... 12s`，完成后显示 `✻ Thought for 4s`；
+- 保留宿主原生文件链接、差异展开、终端/搜索结果卡片与折叠操作，不发送模型请求、不写入会话日志。
+
+细节见 [packages/claude-style-trajectory/README.md](packages/claude-style-trajectory/README.md)。
 
 ## dsh 插件规范 / 目录结构
 
@@ -113,7 +100,7 @@ packages/
 }
 ```
 
-一个包可以导出多个子路径入口（例如 `cross-review` 的 `./preset`），由 `cordis.patch.yml` 的不同行分别挂载。
+一个包可以导出多个子路径入口（例如 `minimal-plus` 的 `./guard` 与 `./init`），由 `cordis.patch.yml` 的不同行分别挂载。
 
 ## 安装（本地 bundle 安装）
 
@@ -122,16 +109,18 @@ dsh 的安装是**链接指向插件源码目录**（不是复制），所以请
 1. 在本机 dsh 中逐个安装包目录（等价于 `plugin_manager` 的 `install_bundle`，target = 包的绝对路径）：
    - `packages/recent-sessions`
    - `packages/token-daily-stats`
-   - `packages/cross-review`
+   - `packages/codex-theme`
+   - `packages/minimal-plus`
+   - `packages/claude-style-trajectory`
 2. 安装会把 `@local/*` 写入目标 profile 的 `package.json`（`dependencies` 的 `link:` + `dsh.profile.bundles`）。
-3. `token-daily-stats`、`cross-review` 的 Host 半只在 dsh 启动时加载，安装后**重启 dsh**。
+3. 插件的 Host 半只在 dsh 启动时加载，安装后**重启 dsh**。
 
 ### 依赖与兼容性
 
 - 需与插件源码对应的 dsh 版本（客户端 slot 与 `@deepseek-ai/dsh-client-ui-primitives` 接口相关），跨大版本可能不显示或报错。
 - “打开所在文件夹”使用 dsh 自带 `dsh-host-open-in-app` 的 `/open-in-app/apps` 与 `/open-in-app/open` 路由；标准 Web 配置默认包含。
 - “归档会话”调用宿主 `uiWorkspace.archiveSession`；会话正在工作时可能被宿主拒绝。
-- 交叉复核模式的预设是 eager 加载，插件已尽量精简预设内的子插件以控制启动开销。
+- `claude-style-trajectory` 依赖 0.4.0-rc.1 的宿主 DOM 标记（如 `[data-chat-group-key]`），DSH 升级后可能需适配。
 
 ## 许可证
 
