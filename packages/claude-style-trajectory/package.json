@@ -1,5 +1,5 @@
 {
-  "name": "@local/dsh-task-steps",
+  "name": "@local/dsh-claude-style-trajectory",
   "version": "1.2.0",
   "private": true,
   "type": "module",

@@ -1,5 +1,5 @@
 /**
- * @local/dsh-task-steps — Claude Code–style conversation trajectory for DSH.
+ * @local/dsh-claude-style-trajectory — Claude Code–style conversation trajectory for DSH.
  *
  * The plugin keeps the host's tool cards, file links, diff bodies, disclosure
  * behavior, and session logs intact, and enhances what the reader sees:
@@ -18,12 +18,12 @@
  * plugin unloads. Session logs and model requests are never modified.
  */
 window.__ModuleLoader__.load({
-  id: '@local/dsh-task-steps',
+  id: '@local/dsh-claude-style-trajectory',
   factory: function factory(require) {
     const React = require('react')
     const h = React.createElement
     const { memo, useEffect, useMemo, useRef, useSyncExternalStore } = React
-    const NS = 'taskSteps'
+    const NS = 'claudeStyleTrajectory'
 
     const zh = {
       'aria.runningShort': '思考中',
@@ -638,7 +638,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale', 'sessions', 'uiConversation'],
       apply(ctx) {
-        ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'task-steps: locale')
+        ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'claude-style-trajectory: locale')
         // Lower priority wins. This also shadows the experimental translation wrapper.
         ctx.slots.inject('conversation.chat.reasoning.body', () => ctx.slots.register({
           name: 'conversation.chat.reasoning.body',
@@ -666,7 +666,7 @@ window.__ModuleLoader__.load({
         }
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay',
-          id: 'task-steps-claude-trajectory',
+          id: 'claude-style-trajectory-overlay',
           order: 1,
           locale: NS,
           inject: () => ({ getChat, getConversation }),

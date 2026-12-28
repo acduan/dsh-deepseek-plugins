@@ -26,7 +26,7 @@ const plain = value => JSON.parse(JSON.stringify(value))
 
 test('manifest declares a Claude-style trajectory bundle and display resources', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
-  assert.equal(manifest.name, '@local/dsh-task-steps')
+  assert.equal(manifest.name, '@local/dsh-claude-style-trajectory')
   assert.equal(manifest.version, '1.2.0')
   assert.equal(manifest.exports['./client'], './client.js')
   assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml')
@@ -202,7 +202,7 @@ test('plugin registers the Claude body and the trajectory overlay, not a turn-ta
   }
   plugin.apply(ctx)
   assert.deepEqual(plain(plugin.inject), ['slots', 'locale', 'sessions', 'uiConversation'])
-  assert.deepEqual(calls.find(call => call[0] === 'locale'), ['locale', 'taskSteps', ['zh', 'en']])
+  assert.deepEqual(calls.find(call => call[0] === 'locale'), ['locale', 'claudeStyleTrajectory', ['zh', 'en']])
   const reasonInjection = calls.find(call => call[0] === 'inject' && call[1] === 'conversation.chat.reasoning.body')
   reasonInjection[2]()
   const reasonRegistration = calls.find(call => call[0] === 'register' && call[1].name === 'conversation.chat.reasoning.body')[1]
@@ -210,7 +210,7 @@ test('plugin registers the Claude body and the trajectory overlay, not a turn-ta
   const overlayInjection = calls.find(call => call[0] === 'inject' && call[1] === 'shell.overlay')
   overlayInjection[2]()
   const overlayRegistration = calls.find(call => call[0] === 'register' && call[1].name === 'shell.overlay')[1]
-  assert.equal(overlayRegistration.id, 'task-steps-claude-trajectory')
+  assert.equal(overlayRegistration.id, 'claude-style-trajectory-overlay')
   const injected = overlayRegistration.inject()
   assert.equal(typeof injected.getChat, 'function')
   assert.equal(typeof injected.getConversation, 'function')

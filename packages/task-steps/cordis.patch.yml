@@ -1,4 +1,0 @@
-- insert:
-    - id: task-steps
-      name: '@local/dsh-task-steps'
-      config: {}

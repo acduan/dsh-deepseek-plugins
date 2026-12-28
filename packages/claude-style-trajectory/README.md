@@ -1,4 +1,4 @@
-# @local/dsh-task-steps
+# @local/dsh-claude-style-trajectory
 
 Claude风格会话轨迹（Claude-style session trajectory）将 DSH 的会话过程改为 Claude Code 的呈现方式，同时保留宿主原有的工具详情。
 
@@ -17,7 +17,7 @@ Claude风格会话轨迹（Claude-style session trajectory）将 DSH 的会话�
 
 ## 使用
 
-安装 `@local/dsh-task-steps` 后无需配置。插件只修改界面上行标题和流程分组头的显示，不发送模型请求、不写入会话日志，也不修改会话事件。
+安装 `@local/dsh-claude-style-trajectory` 后无需配置。插件只修改界面上行标题和流程分组头的显示，不发送模型请求、不写入会话日志，也不修改会话事件。
 
 ## 耗时与数据
 
