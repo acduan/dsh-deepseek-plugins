@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Minimal+ Execution Efficiency Guard",
-    "description": "Use the resources needed to finish the task, take the shortest complete path, verify the results together and stop when all requirements are met. Load skills on demand, reuse project memory and guard against out-of-scope writes, bulk deletion and repeated failures. Use /init to ask the current model for a repository guide and /delivery-monitor to view usage and verification evidence.",
+    "description": "Use the resources needed to finish the task, take the shortest complete path, verify the results together and stop when all requirements are met. Load skills on demand, reuse project memory and guard against out-of-scope writes, bulk deletion and repeated failures. Use /init to create a repository guide or review updates one decision at a time and /delivery-monitor to view usage and verification evidence.",
     "detail": "docs/DETAIL.md"
   }
 }

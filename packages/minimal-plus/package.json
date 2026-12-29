@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-minimal-plus",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "description": "极简+ · 执行效率守卫：按任务需要完整执行，集中验证，达标即停。支持自定义技能、进展监护、项目记忆、重复操作提醒和安全止损。",
@@ -32,6 +32,7 @@
     "tokens.js",
     "capabilities.js",
     "init.js",
+    "init-review.js",
     "cordis.patch.yml",
     "locale/*.json",
     "docs",

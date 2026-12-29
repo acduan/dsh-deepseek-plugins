@@ -47,7 +47,7 @@ packages/
 
 ### 4) minimal-plus — `@local/dsh-minimal-plus`
 
-**极简+ · 执行效率守卫 v1.1.1** 是独立预设 `minimal-plus`，不改变内置极简模式。执行原则：充足预算，最短路径，完整执行，集中验证，达标即停。
+**极简+ · 执行效率守卫 v1.2.0** 是独立预设 `minimal-plus`，不改变内置极简模式。执行原则：充足预算，最短路径，完整执行，集中验证，达标即停。
 
 - 保留内置极简模式的核心：同一句极简人设、持久 Shell（Windows 为 pwsh）、`read_image`、自动压缩与 `/compact`；
 - **自定义技能**：通过 DSH 原生目录发现用户和项目技能，输入 `/技能名 需求` 或由模型按需调用 `skill`；
@@ -56,7 +56,7 @@ packages/
 - **规划和复用**：由交付目标决定执行路径，复用近期工作区环境能力和同版验收证据。用量只作统计，不因 Token 消耗催促收尾；
 - **监护与统计**：`/delivery-monitor` 打开跟随主题的可拖动面板，查看实际用量、耗时和验收证据；
 - **交付守卫**：在 `minimal-plus` 内统一维护开发与文档规则、自动项目记忆、范围与批量操作检查和重复失败止损；不再安装单独的 `delivery-guard`；
-- 内置 DSH 原生 `/init`：仅在当前目录不存在 `AGENTS.md` 时，由当前会话模型根据仓库编写贡献指南，不依赖 Codex CLI；
+- 内置 DSH 原生 `/init`：创建仓库贡献指南；已有 `AGENTS.md` 时只读对比差异，逐项给出建议并提问，最终确认后更新；
 - 不加入标准模式的 `read` / `write` / `edit` / `apply_patch`、文件搜索、Web、任务、待办、子代理等工具。
 
 详见[使用说明](packages/minimal-plus/README.md)与[更新日志](packages/minimal-plus/CHANGELOG.md)。

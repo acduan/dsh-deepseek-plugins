@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import path from 'node:path'
+import { readGuide, reviewInstructions, reviewRead, reviewTool } from './init-review.js'
 
 export const name = 'command-init'
 
@@ -13,28 +13,73 @@ const instructions = `只创建当前工作目录的 AGENTS.md，作为本仓库
 - 根据 Git 历史总结提交消息风格，说明已有的 Pull Request 要求。必要时补充架构、安全与配置注意事项。
 没有依据的命令和规则直接省略，不写占位符、通用模板或插件介绍。创建后核对内容并简述结果，不把未运行的检查说成已通过。`
 
-async function initialize(ctx, {agent,rawInput,signal}) {
-  if (rawInput?.trim()) return {kind:'error',text:'用法：/init（仅当前目录，不接受参数或强制覆盖）'}
-  const fs = ctx.get('fs')
-  if (!fs) return {kind:'error',text:'文件系统服务不可用，无法检查 AGENTS.md。'}
-  const session = agent.session
-  const cwd = ctx.get('workingDirectory')?.get(session) ?? session?.header?.cwd
-  if (!cwd || !path.isAbsolute(cwd)) return {kind:'error',text:'无法确定当前会话目录，未执行初始化。'}
-  signal.throwIfAborted()
-  const target = await fs.resolve('AGENTS.md',{cwd,signal})
-  if (await fs.stat(target,signal)) return {kind:'success',text:'当前目录已有 AGENTS.md，已跳过，未修改。'}
-  if (ctx.get('sandboxPolicy')?.resolve({session})?.mode === 'read-only') {
-    return {kind:'error',text:'当前会话为只读，无法创建 AGENTS.md。'}
-  }
-  if (typeof agent.followup !== 'function') return {kind:'error',text:'当前宿主不支持在会话中提交初始化任务。'}
-  signal.throwIfAborted()
-  agent.followup({id:randomUUID(),role:'user',source:{kind:'user'},content:[{type:'text',text:instructions}]})
-  return {kind:'success',text:'已提交给当前会话模型，创建结果以会话答复为准。'}
-}
-
 export function apply(ctx) {
-  ctx.inject(['commands'],scope => scope.effect(() => scope.commands.register({
-    name:'init',description:'由当前模型根据仓库生成 AGENTS.md 贡献指南，不覆盖已有文件',
-    handler:invocation => initialize(ctx,invocation),
-  })))
+  const reviews = new Map()
+  let unregister
+  function finish(agent) {
+    const review = reviews.get(agent)
+    if (!review) return
+    review.active = false
+    reviews.delete(agent)
+    if (!reviews.size) {
+      unregister?.()
+      unregister = undefined
+    }
+  }
+  ctx.on('agent/pre-step',async ({agent,messages,turn},next) => {
+    const review = reviews.get(agent)
+    if (review && messages.some(message=>message.id === review.id)) {
+      review.active = true
+      review.turn = turn
+    } else if (review?.active && review.turn !== turn) {
+      finish(agent)
+    }
+    return next()
+  })
+  ctx.on('agent/turn-stopping',({agent,turn})=>{
+    const review = reviews.get(agent)
+    if (review?.active && review.turn === turn) finish(agent)
+  })
+  ctx.on('session/event',(session,event)=>{
+    if (event.type !== 'turn/end') return
+    for (const [agent,review] of reviews) {
+      if (agent.session === session && review.active) finish(agent)
+    }
+  })
+  ctx.on('tools/pre-execute',async (exec,next)=>{
+    if (reviews.get(exec.agent)?.active && !reviewRead(exec)) return {kind:'deny',reason:'/init 对比阶段仅允许只读检查，更新必须通过 review_agents_md 确认。'}
+    return next()
+  })
+  ctx.inject(['commands','tools'],scope => {
+    async function initialize({agent,rawInput,signal}) {
+      if (rawInput?.trim()) return {kind:'error',text:'用法：/init（仅当前目录，不接受参数或强制覆盖）'}
+      if (typeof agent.followup !== 'function') return {kind:'error',text:'当前宿主不支持在会话中提交初始化任务。'}
+      let guide
+      try {
+        guide = await readGuide(ctx,agent,signal)
+      } catch (error) {
+        signal.throwIfAborted()
+        return {kind:'error',text:error.message}
+      }
+      if (reviews.has(agent)) return {kind:'error',text:'当前会话已有 /init 审阅，请先完成或取消。'}
+      const existing = guide.text !== undefined
+      if (!existing && guide.policy?.mode === 'read-only') return {kind:'error',text:'当前会话为只读，无法创建 AGENTS.md。'}
+      signal.throwIfAborted()
+      const id = randomUUID()
+      if (existing) {
+        unregister ??= scope.tools.register(reviewTool(ctx,reviews))
+        reviews.set(agent,{...guide,id})
+      }
+      try {
+        agent.followup({id,role:'user',source:{kind:'user'},content:[{type:'text',text:existing ? reviewInstructions : instructions}]})
+      } catch (error) {
+        finish(agent)
+        throw error
+      }
+      return {kind:'success',text:existing ? '已提交 AGENTS.md 对比任务。逐项选择后，最终确认才写入。' : '已提交给当前会话模型，创建结果以会话答复为准。'}
+    }
+    scope.effect(() => scope.commands.register({
+      name:'init',description:'创建 AGENTS.md；已有指南时对比差异、逐项询问并确认更新',handler:initialize,
+    }))
+  })
 }
