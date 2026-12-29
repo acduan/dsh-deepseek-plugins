@@ -28,7 +28,7 @@ const plain = value => JSON.parse(JSON.stringify(value))
 test('manifest declares a Claude-style trajectory bundle and display resources', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
   assert.equal(manifest.name, '@local/dsh-claude-style-trajectory')
-  assert.equal(manifest.version, '1.3.0')
+  assert.equal(manifest.version, '1.3.1')
   assert.equal(manifest.exports['./client'], './client.js')
   assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml')
   for (const required of ['index.js', 'client.js', 'cordis.patch.yml', 'locale/*.json', 'icon.svg', 'README.md']) {
@@ -239,6 +239,83 @@ test('plugin registers the trajectory overlay and optional tool translation, not
 })
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0))
+
+async function summaryTranslator(context, translate, maxTextChars = 4000) {
+  const requests = []
+  const service = {
+    limits: async () => ({ ok: true, value: { maxTextChars, preferences: { provider: 'bing', targetLanguage: 'zh' } } }),
+    translate: async ({ text }) => {
+      requests.push(text)
+      return { ok: true, value: translate(text) }
+    },
+  }
+  const manager = api.createSummaryTranslation({ getService: () => service, onChange: () => {} })
+  context.after(() => manager.dispose())
+  manager.lookup('Read files')
+  await tick()
+  return { manager, requests }
+}
+
+test('pure shell commands, code and paths never reach the translator', async context => {
+  const { manager, requests } = await summaryTranslator(context, text => text)
+  for (const text of [
+    'git status --short', 'npm run build', 'ls -la | grep src', 'Get-ChildItem -Path . -Recurse',
+    'find . -name "*.js"', 'custom-tool --config example.yml', 'get-content .\\test.ps1',
+    'const result = await fetch(url)', 'result = read_file(path)', 'console.log("hello world");',
+    '`echo hello`', '```js\nconst value = 1\n```', 'src/main.ts', 'C:\\repo\\client.js',
+  ]) assert.equal(manager.lookup(text), undefined)
+  await tick()
+  assert.deepEqual(requests, [])
+})
+
+test('shell translation masks technical fragments and restores them per original description', async context => {
+  const { manager, requests } = await summaryTranslator(context, text => text.replace(/^Check/, '检查').replace(' and ', ' 和 '))
+  const cases = [
+    ['Check package.json dependencies', '检查 package.json dependencies'],
+    ['Check index.js dependencies', '检查 index.js dependencies'],
+    ['Check npm test and git status --short', '检查 npm test 和 git status --short'],
+    ['Check getUserInfo() and `const name = user.name`', '检查 getUserInfo() 和 `const name = user.name`'],
+    ['Check https://example.com/a?q=1 and src/app.ts', '检查 https://example.com/a?q=1 和 src/app.ts'],
+    ['Check "C:\\My App\\a.ps1" and --output=out.txt', '检查 "C:\\My App\\a.ps1" 和 --output=out.txt'],
+    ['Check --output "a b" and --format json', '检查 --output "a b" 和 --format json'],
+  ]
+  for (const [original] of cases) manager.lookup(original)
+  await tick()
+  assert.equal(requests.length, cases.length)
+  for (const request of requests) assert.match(request, /^Check __CCX0__(?: dependencies| and __CCX1__(?: __CCX2__)?)$/)
+  for (const [original, expected] of cases) assert.equal(manager.lookup(original), expected)
+  assert.equal(requests.length, cases.length)
+})
+
+test('translated word order can change without altering inline code', async context => {
+  const { manager, requests } = await summaryTranslator(context, () => '在 __CCX1__ 中查找 __CCX0__')
+  const text = 'Find `name => "a  b"` in client.js'
+  manager.lookup(text)
+  await tick()
+  assert.deepEqual(requests, ['Find __CCX0__ in __CCX1__'])
+  assert.equal(manager.lookup(text), '在 client.js 中查找 `name => "a  b"`')
+})
+
+test('invalid placeholders fall back to the original without retrying', async context => {
+  const { manager, requests } = await summaryTranslator(context, text => {
+    if (text.startsWith('Read')) return '读取文件'
+    if (text.startsWith('List')) return '列出 __CCX0__ __CCX0__'
+    return '编辑 __CCX0__ __CCX9__'
+  })
+  const inputs = ['Read client.js', 'List client.js', 'Edit client.js']
+  for (const text of inputs) manager.lookup(text)
+  await tick()
+  for (const text of inputs) assert.equal(manager.lookup(text), undefined)
+  assert.equal(requests.length, inputs.length)
+})
+
+test('masked descriptions still respect provider limits and reserved markers', async context => {
+  const { manager, requests } = await summaryTranslator(context, text => text, 12)
+  manager.lookup('Read a.js')
+  manager.lookup('Use __CCX0__')
+  await tick()
+  assert.deepEqual(requests, [])
+})
 
 test('shell descriptions reuse the built-in cotTranslation service', async () => {
   const requests = []

@@ -357,6 +357,49 @@ window.__ModuleLoader__.load({
       return visible
     }
 
+    const SHELL_COMMAND = /^(?:git|npm|npx|pnpm|yarn|bun|node|deno|python[\d.]*|pip\d*|cargo|go|dotnet|docker|kubectl|make|bash|sh|pwsh|powershell|sudo|cd|ls|pwd|cat|echo|printf|grep|rg|sed|awk|curl|wget|mkdir|rm|cp|mv|chmod|head|tail|wc|touch|tar|jq)(?:\s|$)/
+    const POWERSHELL_COMMAND = /\b(?:Get|Set|New|Remove|Test|Invoke|Write|Read|Select|Where|ForEach|Out|Add|Start|Stop|Copy|Move|ConvertTo|ConvertFrom)-[A-Za-z]+\b/
+    const POWERSHELL_START = new RegExp('^' + POWERSHELL_COMMAND.source, 'i')
+    const COMMAND_SYNTAX = /^(?:[a-z][\w.-]*\s+--?\w|find\s+[.~\/]|#!|\$\s|\.\.?[\\/])/
+    const CODE_STATEMENT = /^(?:(?:export\s+)?(?:const|let|var|function|class|import|def|async|await|return)\s|[\w$.]+\s*(?::=|=(?!=))|(?:if|for|while)\s*\()/
+    const SUMMARY_FRAGMENTS = new RegExp([
+      /```[\s\S]*?```|`[^`]+`/,
+      /"[^"\n]*[\\/][^"\n]*"|'[^'\n]*[\\/][^'\n]*'/,
+      /\b(?:https?|file):\/\/[^\s<>"'`]+/,
+      /(?:\b[A-Za-z]:|\.\.?|~|\b[\w.-]+)?[\\/]+[^\s<>"'`]+/,
+      /\b[\w$]+(?:\.[\w$]+)*\((?:[^()]|\([^()]*\))*\)/,
+      /\b[\w-]+(?:\.[\w-]+)+\b|(?<!\S)\.[\w-]+\b/,
+      /\b(?:npm|pnpm|yarn|bun|git|cargo|go|docker|dotnet)\s+(?:run\s+)?[\w:-]+/,
+      POWERSHELL_COMMAND,
+      /(?<!\S)--?[\w-]+(?:(?:=|\s+)(?:"[^"]*"|'[^']*'|(?!(?:and|or|to|for|in|on|with|from|using)\b)[^\s-]\S*))?/,
+      /\$\{[^}]+\}|\$[\w:]+|\b\w+_\w+\b|\b[a-z]+[A-Z]\w*\b/,
+    ].map(pattern => pattern.source).join('|'), 'g')
+    const SUMMARY_MARKER = /__CCX\d+__/g
+
+    function prepareSummary(text) {
+      if (text.includes('__CCX') || SHELL_COMMAND.test(text) || POWERSHELL_START.test(text)
+        || COMMAND_SYNTAX.test(text) || CODE_STATEMENT.test(text)) return null
+      const fragments = new Map()
+      const masked = text.replace(SUMMARY_FRAGMENTS, fragment => {
+        const marker = `__CCX${fragments.size}__`
+        fragments.set(marker, fragment)
+        return marker
+      })
+      const prose = masked.replace(SUMMARY_MARKER, ' ')
+      if (!/\p{L}/u.test(prose) || /`|=>/.test(prose)) return null
+      return { masked, fragments }
+    }
+
+    function restoreSummary(value, fragments) {
+      const restored = value.replace(SUMMARY_MARKER, marker => {
+        const fragment = fragments.get(marker)
+        fragments.delete(marker)
+        return fragment ?? marker
+      })
+      if (fragments.size !== 0 || restored.includes('__CCX')) return undefined
+      return restored
+    }
+
     /**
      * Translate shell descriptions through the profile's built-in
      * cotTranslation service. Translation is optional: without the service,
@@ -415,13 +458,18 @@ window.__ModuleLoader__.load({
         const requestAllowed = typeof allowRequest === 'function' ? allowRequest() : allowRequest
         if (requestAllowed === false) return undefined
         if (pending.has(key) || failed.has(key)) return undefined
+        const prepared = prepareSummary(text)
+        if (prepared === null || prepared.masked.length > maxTextChars) return undefined
         pending.add(key)
-        const request = { text, provider, targetLanguage: target }
+        const request = { text: prepared.masked, provider, targetLanguage: target }
         if (sessionId !== undefined) request.sessionId = sessionId
         Promise.resolve(service.translate(request, controller.signal)).then((result) => {
           if (disposed) return
-          if (result?.ok === true && typeof result.value === 'string' && result.value !== '') {
-            cache.set(key, result.value)
+          const translated = result?.ok === true && typeof result.value === 'string'
+            ? restoreSummary(normalizeText(result.value), prepared.fragments)
+            : undefined
+          if (translated) {
+            cache.set(key, translated)
             onChange()
           } else {
             failed.add(key)
@@ -545,9 +593,9 @@ window.__ModuleLoader__.load({
         title.textContent = TOOL_TITLE_ORIGINAL.get(title) ?? ''
       }
       if (summaryElement !== null) {
-        const original = normalizeText(summaryElement.textContent)
+        const original = (summaryElement.textContent ?? '').trim()
         const translated = mode === 'summary' && translateSummary !== undefined && original !== ''
-          ? normalizeText(translateSummary(original, () => rowIsVisible(row)))
+          ? translateSummary(original, () => rowIsVisible(row)) ?? ''
           : ''
         if (translated !== '' && translated !== original) {
           setAttributeIfChanged(summaryElement, 'data-ccx-summary-text', translated)
