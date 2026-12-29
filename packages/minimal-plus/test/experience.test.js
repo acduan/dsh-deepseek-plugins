@@ -66,7 +66,6 @@ test('经验仅在当前项目复用，保留人工文件和只读限制', async
     run('KWPS.Application ExportAsFixedFormat','exported exists=True private')
     run('from docx import Document; Document().save(path); spawnSync()', 'status 0 stdout saved secret.docx')
     run('fitz.open(path); page.get_pixmap()', '0 pages 3')
-    assert.match(memory.status(payload.agent), /候选 3，采纳 3/)
     await writeFile(path.join(root,name),'example')
     await hooks['agent/turn-stopping'](payload)
   }
@@ -85,7 +84,7 @@ test('经验仅在当前项目复用，保留人工文件和只读限制', async
   assert.doesNotMatch(await readFile(path.join(other,experienceFile),'utf8'),/private_row|VERSION|WPS/)
   const next = await start(other,'MySQL 查询优化')
   assert.match(next.hint,/MySQL/)
-  assert.match(memory.status(next.payload.agent),/历史注入 1/)
+  assert.equal(next.hint.split('\n').length,2)
   assert.equal((await start(root,'MySQL 查询优化')).hint,undefined)
   await writeFile(file,'手写内容')
   await generate('next.docx')

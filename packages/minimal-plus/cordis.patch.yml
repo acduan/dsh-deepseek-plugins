@@ -5,7 +5,6 @@
 #   2. 项目层：agent-instructions 自动加载项目 AGENTS.md；docs/AGENTS.md 是模板
 #   3. 硬约束层：focus-guard 检查改动范围、批量操作与重复失败
 #
-# 另含 DSH 原生 `/init` 命令：扫描项目生成面向 DSH 使用的 AGENTS.md 骨架。
 #
 # 持久 Shell + read_image + 按需加载技能；不加 read/write/edit、
 # 文件搜索、Web、任务、待办、子代理、plan、Computer Use 等工具。
@@ -18,8 +17,8 @@
         id: minimal-plus
         name: 极简+ · 执行效率守卫
         description: >-
-          保留持久 Shell 与 read_image，支持 /技能名 和模型按需调用自定义技能。按最短有效路径规划和验收，支持估时、历史预算自适应校准、实时监护与分阶段 Token 分析。
-          按目标识别重复失败，提示核验降级及收尾停滞；复用项目经验及环境能力，检查越界写入和批量清理。
+          充足预算，最短路径，完整执行，集中验证，达标即停。保留持久 Shell 与 read_image，支持 /技能名 和模型按需调用自定义技能。
+          复用项目经验和环境能力，监护实际用量和验收证据；提示无进展的重复操作，检查越界写入、批量清理和重复失败。
         order: 6
         plugins:
           - id: persona
@@ -61,7 +60,6 @@
                 - .env
               # 是否检查 Shell 命令里的越界写入（极简模式只有 Shell 能写文件）。
               guardShellWrites: true
-          # DSH 原生 /init：生成 AGENTS.md 骨架，不依赖 Codex CLI。
           - id: command-init
             name: '@local/dsh-minimal-plus/init'
           - id: compaction

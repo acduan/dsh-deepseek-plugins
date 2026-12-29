@@ -22,7 +22,7 @@ function canonical(target) {
   }
 }
 
-function within(root, file) {
+export function within(root, file) {
   const base = canonical(path.resolve(root))
   const dest = canonical(path.resolve(root, file))
   if (!base || !dest) return false
@@ -78,7 +78,7 @@ export function risk(name, args, root, config = {}) {
 }
 
 export const feedback = {
-  archive: '引用转文档任务未指定 ZIP 来源，请直接使用引用资料；确需读取压缩包时先征得用户同意。',
+  archive: '压缩资源未获明确授权或路径无法确认。列目录、读取内容和解压落盘权限不同。不要换路径重试；确需使用时请用户指定文件及允许的操作。',
   protected: '禁止修改受保护路径。',
   scope: '超出本次任务允许的改动范围或路径无法确认。请使用工作区内路径。',
   scan: '不要递归扫描整盘。仅检查指定项目或明确的工具路径；辅助验证不可用时说明限制。',
