@@ -5,7 +5,7 @@ import { purpose } from './progress.js'
 const valid = value => Number.isSafeInteger(value) && value >= 0
 
 export function newUsage() {
-  return {steps:0, output:0, missing:0, derived:0, incomplete:0, seen:new Set()}
+  return {missing:0, derived:0, incomplete:0, seen:new Set()}
 }
 
 export function recordUsage(counts, event) {
@@ -15,16 +15,12 @@ export function recordUsage(counts, event) {
     counts.seen.add(id)
     if (counts.seen.size > 2048) counts.seen.delete(counts.seen.values().next().value)
   }
-  counts.steps++
   const {inputTokens,outputTokens,totalTokens,cacheReadTokens,cacheWriteTokens,reasoningTokens} = event.data?.usage ?? {}
   const add = (key, value) => { if (valid(value)) counts[key] = (counts[key] ?? 0) + value }
   add('cacheRead',cacheReadTokens)
   add('cacheWrite',cacheWriteTokens)
   add('reasoning',reasoningTokens)
-  if (valid(outputTokens)) {
-    counts.output += outputTokens
-    counts.reportedOutput = counts.output
-  } else counts.missing++
+  if (!valid(outputTokens)) counts.missing++
   if (valid(totalTokens) && valid(outputTokens) && totalTokens >= outputTokens) {
     add('input',totalTokens - outputTokens)
     add('total',totalTokens)
@@ -38,12 +34,6 @@ export function recordUsage(counts, event) {
     counts.incomplete++
   }
   return true
-}
-
-export function usageReport(counts) {
-  if (!counts?.steps) return '暂无用量'
-  const notes = [counts.derived && `${counts.derived} 次总量估算`, counts.incomplete && `${counts.incomplete} 次字段缺失`].filter(Boolean)
-  return `输入 ${counts.input ?? '—'}，输出 ${counts.reportedOutput ?? '—'}，总计 ${counts.total ?? '—'}；缓存读/写 ${counts.cacheRead ?? '—'}/${counts.cacheWrite ?? '—'}，推理 ${counts.reasoning ?? '—'}${notes.length ? `（${notes.join('，')}）` : ''}`
 }
 
 function stageOf(call) {
@@ -61,13 +51,4 @@ export function allocateOutput(clock, message, tokens) {
   const stages = calls.map(stageOf)
   const phase = ['生成','验证','收尾'].find(name => stages.includes(name)) ?? (calls.length ? '准备' : clock.calls ? '收尾' : '生成')
   clock.phases[phase] += tokens
-  clock.lastPhase = phase
-}
-
-export function tokenReport(clock) {
-  const phases = Object.entries(clock.phases).map(([name,value]) => `${name} ${value}`).join('，')
-  const budget = clock.generationBudget
-  const ratio = budget && !clock.usage.missing && clock.responses ? `，预算使用 ${Math.round(clock.output * 100 / budget)}%` : ''
-  const error = ratio && clock.finished && !clock.outcome && clock.output ? `，绝对百分比误差 ${Math.round(Math.abs(clock.output-budget)*100/clock.output)}%` : ''
-  return `本轮 Token：${usageReport(clock.usage)}${ratio}${error}。\n阶段输出（推断）：${phases}。${clock.benchmark ?? ''}`
 }

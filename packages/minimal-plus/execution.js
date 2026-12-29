@@ -1,8 +1,6 @@
-import path from 'node:path'
-
 export function scriptOf(exec) {
   const args = exec.arguments ?? {}
-  const script = exec.name === 'cua_run_code' ? args.code : /^(pwsh|bash|shell|exec_command)$/.test(exec.name) ? args.command ?? args.cmd : ''
+  const script = exec.name === 'cua_run_code' ? args.code : /^(pwsh|powershell|bash|sh|shell|terminal|exec_command)$/i.test(exec.name) ? args.command ?? args.cmd : ''
   return typeof script === 'string' ? script : ''
 }
 
@@ -19,23 +17,4 @@ export function failedOutput(text) {
 export function executionFailed(result, text, executable) {
   if (result.isError || [result.exitCode, result.returncode, result.structuredContent?.exitCode].some(code => Number.isInteger(code) && code !== 0)) return true
   return executable ? failedOutput(text) : /\[exit code: -?[1-9]\d*\]\s*$/.test(text)
-}
-
-export function archiveAllowed(requests, script, root) {
-  if (!/\.zip\b/i.test(script) || !/\b(?:ZipFile\s*\(|ZipFile\]::OpenRead|Expand-Archive\b|unzip\b|7z\s+[lx]\b)/i.test(script)) return true
-  const files = [...script.matchAll(/(?:^|[\s,(=])(?:[rbf]{0,2}['"]([^'"\r\n]+\.zip)['"]|([^\s'"(),;]+\.zip)\b)/gi)]
-  return files.length > 0 && files.every(match => {
-    const raw = match[1] ?? match[2]
-    if (/[$%{}]/.test(raw)) return false
-    if (!root) return false
-    const relative = path.relative(root, path.resolve(root, raw))
-    if (!relative || path.isAbsolute(relative) || /^\.\.(?:[\\/]|$)/.test(relative)) return false
-    const name = relative.replaceAll('\\', '/')
-    return requests.some(request => {
-      const position = request.indexOf(name)
-      if (position < 0 || /[\w.\-/]/.test(request[position + name.length] ?? '')) return false
-      const prefix = request.slice(0,position)
-      return !/[\p{L}\d_.\-/]$/u.test(prefix) || /(?:使用|来自|读取|检查|解压|打开|包括|参考|附件|分析|处理|指定|合并|允许|仅用)$/.test(prefix)
-    })
-  })
 }

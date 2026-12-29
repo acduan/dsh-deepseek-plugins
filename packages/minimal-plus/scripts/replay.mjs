@@ -1,15 +1,13 @@
 import { readFileSync } from 'node:fs'
 import { events } from '../session-output.js'
-import { createEstimates } from '../estimates.js'
+import { classifyTurn, observeTime } from '../estimates.js'
 import { observeResponse, snapshot, startMonitor, toolFinished, toolStarted } from '../monitor.js'
 import { executionFailed, scriptOf } from '../execution.js'
-import { isEdit } from '../workflow.js'
-import { finishProgress, progressHint, purpose, recordProgress } from '../progress.js'
+import { createReview, finishProgress, recordProgress, setTask, verification } from '../progress.js'
 
 function replay(file) {
-  const tracker = createEstimates({})
   const pending = new Map()
-  const review = {}
+  const review = createReview()
   const signals = []
   const models = new Set()
   let clock, id, closing, last, guard = false
@@ -29,17 +27,16 @@ function replay(file) {
     }
     if (type === 'user/message') {
       const text = data.content.map(part => part.text ?? '').join('')
-      if (data.source.kind === 'user') tracker.reminder(clock,text)
-      if (data.source.kind === 'focus-guard' && /已多次生成预览|合并核对本版已有证据|收尾后未见新增证据/.test(text)) {
+      if (data.source.kind === 'user') {
+        setTask(review,text)
+        classifyTurn(clock,text)
+      }
+      if (data.source.kind === 'focus-guard' && /逐项确认全部达标即交付|已多次生成预览|合并核对本版已有证据|收尾后未见新增证据/.test(text)) {
         closing ??= {output:clock.output,responses:clock.responses}
-        review.closingActive = true
-        review.closingOutput = clock.output
       }
     }
     if (type === 'step/start') {
-      finishProgress(review,clock)
-      review.stepTools = 0
-      const hint = progressHint(review,clock)
+      const hint = finishProgress(review,clock)
       if (hint) signals.push([data.step,hint.slice(0,18)])
       clock.stepStart = time
     }
@@ -58,18 +55,16 @@ function replay(file) {
       pending.delete(data.message.toolCallId)
       const script = scriptOf(exec)
       const output = data.message.content.map(part => part.text ?? '').join('\n')
-      const failed = executionFailed(data.message,output,script || exec.name === 'execute_sql')
+      const key = verification(exec)
+      const failed = executionFailed(data.message,output,script || key || exec.name === 'execute_sql')
       toolFinished(clock,failed,time)
-      const edit = isEdit(exec,script)
-      recordProgress(review,purpose(exec,script,edit),exec,script,output,failed,edit)
-      review.stepTools = (review.stepTools ?? 0) + 1
+      recordProgress(review,exec,output,failed,key,time)
     }
-    if (type === 'turn/end') clock.end = time
-    tracker.observe(clock,event)
+    observeTime(clock,event)
   }
   const report = snapshot(clock,review,clock.last)
   return {id,guard,models:[...models],status:clock.outcome ?? (clock.end ? '已结束' : '未结束'),last,
-    budget:report.generationBudget ?? null, responses:report.responses,calls:report.calls,errors:report.errors,
+    delivery:report.delivery,responses:report.responses,calls:report.calls,errors:report.errors,
     output:report.output,missing:report.missing,nonTool:report.nonTool,unpaired:pending.size,
     afterReminder:closing ? {responses:clock.responses-closing.responses,output:clock.output-closing.output} : null,
     inferredPhases:report.phases,simulatedHints:signals}
