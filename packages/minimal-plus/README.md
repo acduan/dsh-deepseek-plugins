@@ -15,6 +15,8 @@
 
 ## 技能和记忆
 
+极简+ 由守卫将极简身份和执行规则合为唯一的 `complete` 系统提示段。不要同时开启 `persona.complete`。项目指令和技能目录仍由 DSH 单独加载；目录中每项描述最多 80 字符，不截断技能正文。运行 `node --test test/composition.test.mjs` 可离线对比常驻字符数，不含工具、项目上下文及用户消息，也不代表首轮 Token 用量。
+
 Windows 持久 PowerShell 使用 `-NoLogo -NoProfile -NonInteractive`，不会加载个人配置或等待交互输入。请使用显式参数代替 `Read-Host`。Bash 沿用 DSH 原生启动方式。两端遇到命令过长时会提示分段执行，不自动改写或重试命令。
 
 将带 `name` 和 `description` 的 `SKILL.md` 放入用户或项目的 `.dsh/skills/<技能名>/`。输入 `/技能名 需求` 指定技能，也可由模型按需选择。

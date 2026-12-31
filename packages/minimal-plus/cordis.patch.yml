@@ -25,7 +25,7 @@
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
-              prefix: You are a helpful software engineer assistant.
+              prefix: &minimalIdentity You are a helpful software engineer assistant.
               includeRuntimeContext: false
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
@@ -39,7 +39,7 @@
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
             config:
-              catalogDescriptionMaxLength: 180
+              catalogDescriptionMaxLength: 80
           # 项目层：从项目根到当前目录自动加载 AGENTS.md / CLAUDE.md 等指令文件。
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
@@ -50,6 +50,7 @@
           - id: focus-guard
             name: '@local/dsh-minimal-plus/guard'
             config:
+              completeIdentity: *minimalIdentity
               logOnly: false
               failureLimit: 2
               autoMemory: true

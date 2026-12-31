@@ -72,7 +72,9 @@ export function apply(ctx, config = {}) {
     if (!agents.has(agent)) agents.set(agent, { failures: new Map() })
     return agents.get(agent)
   }
-  ctx.systemPrompt.section({ name: 'focus-guard:protocol', order: 155, text: protocol })
+  const identity = config.completeIdentity?.trim()
+  ctx.systemPrompt.section({ name: 'focus-guard:protocol', order: 155,
+    ...(identity ? {complete:true, text:`${identity}\n${protocol}`} : {text:protocol}) })
   ctx.on('agent/pre-step', async ({messages, agent, turn, modelSelection}, next) => {
     const decision = await next()
     if (decision.kind !== 'enter') return decision

@@ -131,6 +131,9 @@ test('按响应而不是并行工具计数，通用验收后检测停滞，真�
 
 test('纯知识问答跳过专项指引，局部修改不附带构建探测', () => {
   assert.equal(guidance('Java 的泛型是什么意思？'),'')
+  assert.equal(guidance('什么是数据库索引？'),'')
+  assert.equal(guidance('What is React?'),'')
+  assert.match(guidance('介绍当前数据库并检查索引'),/数据库方言/)
   assert.match(guidance('解释当前 Java 项目的配置'),/JDK/)
   assert.match(guidance('仅修改页面按钮颜色'),/局部改动/)
   assert.match(guidance('仅修改数据库中的文案'),/数据库方言/)
@@ -284,12 +287,13 @@ test('第三次成功预览后只提醒一次，不拦截后续验证，不跨�
   assert.equal(await step(2),'')
 })
 
-test('五条执行规则随守卫注册一次，不依赖用户关键词', () => {
+test('独立守卫只追加一次执行规则，不覆盖宿主人设', () => {
   const sections = []
   apply({on() {}, inject() {}, systemPrompt:{section:section => sections.push(section)}})
   assert.equal(sections.length, 1)
   assert.equal(sections[0].name, 'focus-guard:protocol')
-  for (const rule of ['先想清目标', '每轮用户新消息', '在调用工具前告知', '简单对话同一条紧接答案', '从交付倒排', '剩余时间和修订后的总时长', '做一次必要验证', '只做被要求的改动', '不浏览、搜索、枚举', '结尾只说结果']) {
+  assert.equal(sections[0].complete, undefined)
+  for (const rule of ['每轮先想清目标', '在调用工具前告知', '简单问答直接答', '剩余时间和修订后的总时长', '集中验证必交项和风险', '只做被要求的改动', '不浏览、搜索、枚举', '被拦截不得绕过', '达标即交付']) {
     assert.equal(sections[0].text.split(rule).length, 2)
   }
 })

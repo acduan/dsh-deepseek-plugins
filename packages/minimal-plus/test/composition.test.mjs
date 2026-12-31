@@ -2,6 +2,8 @@
 // The built-in `minimal` preset is the reference for the shell/compaction core.
 
 import assert from 'node:assert/strict'
+import { apply } from '../index.js'
+import { protocol } from '../protocol.js'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import os from 'node:os'
@@ -125,13 +127,20 @@ test('the preset adds native skills without enabling unrelated tools', (t) => {
   assert.deepEqual(plugin('tool-fs').config, { read: false, readImage: true, write: false, edit: false })
 })
 
-test('persona keeps only the minimal identity without complete: true', (t) => {
+test('only the guard registers the complete minimal prompt', (t) => {
   if (yaml === undefined) return t.skip('js-yaml not resolvable from this profile')
   const config = plugin('persona').config
   assert.equal(plugin('persona').name, '@deepseek-ai/dsh-persona')
-  assert.equal(config.complete, undefined, 'complete would suppress agent-instructions')
+  assert.equal(config.complete, undefined)
   assert.equal(config.includeRuntimeContext, false)
   assert.equal(config.prefix, 'You are a helpful software engineer assistant.')
+  const sections = []
+  apply({on() {}, inject() {}, systemPrompt:{section:section => sections.push(section)}}, plugin('focus-guard').config)
+  assert.equal(sections.length, 1)
+  assert.equal(sections[0].complete, true)
+  assert.equal(sections[0].text, `${config.prefix}\n${protocol}`)
+  assert.ok(sections[0].text.length <= 550)
+  t.diagnostic(`System prompt characters: 3854 (historical) → ${sections[0].text.length} (offline)`)
 })
 
 test('project instructions and the hard guard are wired with expected defaults', (t) => {
@@ -143,6 +152,7 @@ test('project instructions and the hard guard are wired with expected defaults',
   const guard = plugin('focus-guard')
   assert.equal(guard.name, '@local/dsh-minimal-plus/guard')
   assert.deepEqual(guard.config, {
+    completeIdentity: plugin('persona').config.prefix,
     logOnly: false,
     failureLimit: 2,
     autoMemory: true,
@@ -160,7 +170,7 @@ test('use native default skill roots and a compact catalog without /plan or Comp
   if (yaml === undefined) return t.skip('js-yaml not resolvable from this profile')
   assert.deepEqual(plugin('skill-filesystem'), {id:'skill-filesystem',name:'@deepseek-ai/dsh-skill-filesystem'})
   assert.equal(plugin('tool-skill').name, '@deepseek-ai/dsh-tool-skill')
-  assert.deepEqual(plugin('tool-skill').config, {catalogDescriptionMaxLength:180})
+  assert.deepEqual(plugin('tool-skill').config, {catalogDescriptionMaxLength:80})
   const text = fs.readFileSync(patchPath, 'utf8')
   for (const removed of ['dsh-tool-ask-user', 'dsh-plan-mode', 'dsh-cua']) {
     assert.ok(!text.includes(removed), `patch must not reference ${removed}`)
