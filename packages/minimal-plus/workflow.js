@@ -74,7 +74,6 @@ function updateDocument(review, command, output, render) {
   const named = /['"]([^'"\r\n]+\.docx)['"]/i.exec(command)
   if (!saved && named && review.target && (path.dirname(named[1]) === '.' ? identity(named[1]) !== review.basename : identity(named[1]) !== review.target)) return
   if (saved) review.basename = identity(path.basename(saved[1]))
-  if (mismatch || verified || checked) review.contentChecks = (review.contentChecks ?? 0) + 1
   if (mismatch) {
     review.rounds = 0
     revision.check = '核对未通过'
@@ -86,7 +85,6 @@ function updateDocument(review, command, output, render) {
     review.rounds++
     revision.counted = true
   }
-  review.stage = [revision.check ?? (review.target ? '已生成，待核对' : ''), revision.rendered ? '已调用预览' : ''].filter(Boolean).join('，')
 }
 
 function writeSignature(script) {
@@ -178,16 +176,6 @@ export function trackExecution(review, exec, script, output, error, validation, 
 
 export function isEdit(exec, script, signature = script && writeSignature(script)) {
   return /^(?:write|edit|apply_patch|create_file|fs_write|str_replace)$/.test(exec.name) || signature || /\b(?:writeFile(?:Sync)?\(|Add-Content\b|Set-Content\b|Out-File\b|WriteAll(?:Text|Bytes)\()|(?:^|\s)>>?\s*['"]?[\w./\\-]+\.(?:java|js|ts|vue|sql|py|html?)\b/i.test(script)
-}
-
-export function phaseReport(review, clock) {
-  if (!clock?.start) return ''
-  const end = clock.end ?? Date.now()
-  const closing = Math.min(review.closing?.start ?? end,end)
-  const checking = Math.min(review.firstCheck ?? closing,closing)
-  const editing = Math.min(review.firstEdit ?? checking,checking)
-  const seconds = (from,to) => Math.max(0,Math.round((to-from)/1000))
-  return `\n阶段估算：准备 ${seconds(clock.start,editing)} 秒，生成 ${seconds(editing,checking)} 秒，验证 ${seconds(checking,closing)} 秒，收尾 ${seconds(closing,end)} 秒。`
 }
 
 export function documentStep(review, exec, command, output, error) {

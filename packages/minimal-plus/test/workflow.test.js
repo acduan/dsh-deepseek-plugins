@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { documentStep, phaseReport, trackExecution } from '../workflow.js'
+import { documentStep, trackExecution } from '../workflow.js'
 import { collectEvidence } from '../experience.js'
 
 test('跨调用跟踪同一版本，重存失效，预览不能替代核验', () => {
@@ -11,17 +11,18 @@ test('跨调用跟踪同一版本，重存失效，预览不能替代核验', ()
   step('ExportAsFixedFormat')
   step('ExportAsFixedFormat')
   assert.equal(review.rounds,1)
-  assert.match(review.stage,/必备项无缺失，已调用预览/)
+  assert.equal(review.revision.check,'必备项无缺失')
+  assert.ok(review.revision.rendered)
   step('build','saved: work/file.docx 42906')
-  assert.equal(review.stage,'已生成，待核对')
+  assert.equal(review.revision.check,undefined)
   step("verify 'other/file.docx'",'body_equal=True')
-  assert.equal(review.stage,'已生成，待核对')
+  assert.equal(review.revision.check,undefined)
   step('ExportAsFixedFormat')
   assert.equal(review.rounds,2)
-  assert.doesNotMatch(review.stage,/一致/)
+  assert.equal(review.revision.check,undefined)
   step('verify','required_checked 93 missing 1')
   assert.equal(review.rounds,0)
-  assert.match(review.stage,/未通过/)
+  assert.match(review.revision.check,/未通过/)
 })
 
 test('Word COM 不推断软件品牌，成功需要非空导出证据', () => {
@@ -34,7 +35,7 @@ test('Word COM 不推断软件品牌，成功需要非空导出证据', () => {
   }
 })
 
-test('构建验证按变更清空，阶段耗时按首次事件分段', () => {
+test('构建验证按变更清空', () => {
   const review = {}
   trackExecution(review,{name:'edit'},'','',false,null,2000)
   trackExecution(review,{},'mvn test','BUILD SUCCESS',false,'test',5000)
@@ -42,8 +43,6 @@ test('构建验证按变更清空，阶段耗时按首次事件分段', () => {
   assert.equal(review.checks.size,2)
   trackExecution(review,{name:'apply_patch'},'','',false,null,7000)
   assert.equal(review.checks.size,0)
-  review.closing = {start:8000}
-  assert.match(phaseReport(review,{start:1000,end:10000}),/准备 1 秒，生成 3 秒，验证 3 秒，收尾 2 秒/)
 })
 
 test('仅将已写入脚本与当前轮次同路径执行的核验结果关联', () => {
@@ -57,7 +56,7 @@ test('仅将已写入脚本与当前轮次同路径执行的核验结果关联',
   assert.equal(documentStep(review,{},command,output,true),undefined)
   const linked = documentStep(review,{},command,output,false)
   const results = new Map()
-  collectEvidence(results,command,output,false,new Set(),linked)
+  collectEvidence(results,command,output,false,linked)
   assert.equal(results.get('docx'),true)
   documentStep(review,{},"fs.writeFile('work/verify.py','print(0)')",'written',false)
   assert.equal(documentStep(review,{},command,output,false).docx,false)

@@ -16,7 +16,7 @@ export function observeResponse(clock, event) {
   clock.firstResponse ??= Math.max(0, clock.last - clock.start)
   clock.responses++
   if (duration > 0) clock.modelMs += duration
-  if (!Number.isSafeInteger(tokens) || tokens < 0) return
+  if (!Number.isSafeInteger(tokens) || tokens < 0) return true
   allocateOutput(clock,event.data?.message,tokens)
   clock.peak = Math.max(clock.peak, tokens)
   clock.output += tokens
@@ -24,6 +24,7 @@ export function observeResponse(clock, event) {
     clock.responseMs += duration
     clock.samples += tokens
   }
+  return true
 }
 
 export function toolStarted(clock, now = Date.now()) {
@@ -70,7 +71,7 @@ export function snapshot(clock, review, now = Date.now()) {
 export function monitorCommands(scope, read) {
   const keys = new WeakMap()
   scope.effect(() => scope.commands.register({
-    name:'delivery-monitor', description:'打开本会话实时监护面板',
+    name:'delivery-monitor', description:'查看本轮进度、估时、Token 用量和工具失败情况',
     handler: ({agent}) => {
       const session = agent.session
       if (!keys.has(session)) {

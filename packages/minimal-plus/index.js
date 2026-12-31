@@ -3,12 +3,10 @@ import { protocol, guidance, documentRequest, visualRequest, directQuestion } fr
 import { feedback, risk } from './policy.js'
 import { registerMemory } from './memory.js'
 import { archiveAllowed, executionFailed, scriptOf } from './execution.js'
-import { documentStep, isEdit, phaseReport, trackExecution } from './workflow.js'
+import { documentStep, isEdit, trackExecution } from './workflow.js'
 import { createEstimates } from './estimates.js'
 import { monitorCommands, observeResponse, snapshot, startMonitor, toolFinished, toolStarted } from './monitor.js'
-import { benefitReport, newBenefit, recordHit } from './benefit.js'
 import { efficiencyHint, finishProbeStep } from './efficiency.js'
-import { newUsage, recordUsage, tokenReport } from './tokens.js'
 import { capabilityHint, rememberCapabilities } from './capabilities.js'
 import { finishProgress, progressHint, purpose, recordProgress } from './progress.js'
 import { fileURLToPath } from 'node:url'
@@ -58,10 +56,8 @@ export function apply(ctx, config = {}) {
   const agents = new WeakMap()
   const pending = new WeakMap()
   const checked = new WeakMap()
-  const usage = new WeakMap()
   const reviews = new WeakMap()
   const timing = new WeakMap()
-  const monitoredTools = new WeakMap()
   const read = agent => snapshot(timing.get(agent.session), reviews.get(agent))
   const estimates = createEstimates(ctx)
   ctx.on('session/event', (session, event) => {
@@ -69,16 +65,11 @@ export function apply(ctx, config = {}) {
     if (timing.has(session)) timing.get(session).last = event.time ?? Date.now()
     const clock = timing.get(session)
     if (event.type === 'turn/end' && clock) clock.end ??= clock.last
-    if (event.type === 'assistant/message') {
-      const counts = usage.get(session) ?? newUsage()
-      if (!recordUsage(counts,event)) return
-      usage.set(session,counts)
-      observeResponse(clock,event)
-    }
+    if (event.type === 'assistant/message' && !observeResponse(clock,event)) return
     estimates.observe(clock, event)
   })
   function state(agent) {
-    if (!agents.has(agent)) agents.set(agent, { failures: new Map(), hits: 0, calls: 0, errors: 0, benefit:newBenefit() })
+    if (!agents.has(agent)) agents.set(agent, { failures: new Map() })
     return agents.get(agent)
   }
   ctx.systemPrompt.section({ name: 'focus-guard:protocol', order: 155, text: protocol })
@@ -89,7 +80,7 @@ export function apply(ctx, config = {}) {
     if (!agent) return decision
     if (!reviews.has(agent) || reviews.get(agent).turn !== turn) {
       state(agent).failures.clear()
-      reviews.set(agent, {turn, renders:0, traces:new Map(), archives:[], longScripts:0, validations:0})
+      reviews.set(agent, {turn, renders:0, traces:new Map(), archives:[], validations:0})
     }
     const review = reviews.get(agent)
     const clock = timing.get(agent.session)
@@ -139,8 +130,6 @@ export function apply(ctx, config = {}) {
       review.escalated = true
       text = '同一文档已反复保存并调用预览。请停止非必要的微调，只修正遮挡、截断或明确未满足的要求。核对最终版本尚缺的正文与版式证据后交付，预览不代表正文一致。'
     }
-    const cost = state(agent).benefit
-    if (!request && text) cost.warnings++
     if (clock) clock.stepStart = Date.now()
     const history = estimates.reminder(clock, request)
     const direct = request && directQuestion(request)
@@ -153,24 +142,20 @@ export function apply(ctx, config = {}) {
     }
     if (enforce && !request && !text) {
       text = efficiencyHint(clock, review)
-      if (text) cost.efficiency++
     }
     if (enforce && !request && !review.closingActive && !review.fineTune && !review.detailedVisual &&
       (review.reminded && !review.closing || review.hasEvidence && !review.defects?.size && !review.failedCheck && !clock?.streak && !clock?.risky)) {
       review.closingActive = true
       review.closingOutput = clock?.output ?? 0
-      review.closing ??= {start:clock?.last ?? Date.now(), calls:state(agent).calls, output:usage.get(agent.session)?.output ?? 0}
+      review.closing = true
     }
     if (!text) return decision
     const reminder = {id:randomUUID(),role:'user',source:{kind:'focus-guard'},content:[{type:'text',text:`<system-reminder>\n${text}\n</system-reminder>`}]}
-    cost.reminders++
-    cost.chars += reminder.content[0].text.length
     return {...decision, messages:[...decision.messages, reminder]}
   })
   const memory = registerMemory(ctx, {...config, enforce})
 
   ctx.on('tools/pre-execute', async (exec, next) => {
-    const started = performance.now()
     const stats = state(exec.agent)
     let root = config.workspace
     try { root ??= workdir(ctx, exec) } catch { root = exec.host?.cwd }
@@ -182,11 +167,7 @@ export function apply(ctx, config = {}) {
     if (failed && failed.count >= limit && Date.now() - failed.time < 120_000) {
       reason ??= key === 'office' ? 'office' : 'repeat'
     }
-    stats.benefit.guardMs += performance.now() - started
     if (reason) {
-      recordHit(stats.benefit, reason, enforce, failed)
-      stats.hits++
-      stats.last = reason
       if (enforce) return { kind: 'deny', reason: `交付守卫：${feedback[reason]}` }
       ctx.logger?.info(`[focus-guard] WOULD DENY: ${reason}`)
     }
@@ -199,29 +180,24 @@ export function apply(ctx, config = {}) {
     checked.delete(exec)
     const key = check && check.args === exec.arguments && check.command === scriptOf(exec) ? check.key : verification(exec, patterns)
     await memory.before(exec)
-    pending.set(exec, {key, started:performance.now()})
     const clock = toolStarted(timing.get(exec.agent.session))
-    monitoredTools.set(exec, clock)
+    pending.set(exec,{key,clock})
     try { return await next() } catch (error) {
-      monitoredTools.delete(exec)
+      pending.delete(exec)
       toolFinished(clock, true)
       throw error
     }
   })
   ctx.on('tools/result', (exec, result) => {
     if (!pending.has(exec)) return
-    const {key, started} = pending.get(exec)
-    const duration = performance.now() - started
+    const {key,clock} = pending.get(exec)
     pending.delete(exec)
     const stats = state(exec.agent)
-    stats.calls++
     const parts = result.content ?? []
     const text = parts.length === 1 && parts[0].type === 'text' ? parts[0].text ?? '' : parts.filter(part => part.type === 'text').map(part => part.text).join('\n')
     const script = scriptOf(exec)
     const error = executionFailed(result, text, script || key || exec.name === 'execute_sql')
-    toolFinished(monitoredTools.get(exec), error)
-    monitoredTools.delete(exec)
-    if (error) stats.errors++
+    toolFinished(clock,error)
     const review = reviews.get(exec.agent)
     if (review?.environment && !exec.arguments?.env && !exec.arguments?.cwd && !exec.arguments?.workdir) {
       rememberCapabilities(review.environment,script,text,error)
@@ -241,10 +217,7 @@ export function apply(ctx, config = {}) {
       } else if (review.failedScripts.has(id)) review.repeatScript = id
       else if (review.failedScripts.size < 32) review.failedScripts.add(id)
     }
-    if (review && script.length >= 8192) {
-      review.longScripts++
-      if (error) review.longFailure = true
-    }
+    if (review && error && script.length >= 8192) review.longFailure = true
     const linked = review?.document ? documentStep(review, exec, script, text, error) : undefined
     const repeatedUnpack = error && review && repeatedTrace(review, text)
     memory.observe(exec, error, text, repeatedUnpack, linked)
@@ -262,36 +235,9 @@ export function apply(ctx, config = {}) {
     const previous = stats.failures.get(key)
     const time = Date.now()
     const count = previous && time - previous.time < 120_000 ? previous.count + 1 : 1
-    stats.failures.set(key, { count, time, duration, scriptId:task.scriptId })
+    stats.failures.set(key, { count, time, scriptId:task.scriptId })
     if (stats.failures.size > 64) stats.failures.delete(stats.failures.keys().next().value)
   })
 
-  ctx.inject(['commands'], scope => {
-    monitorCommands(scope, read)
-    scope.effect(() => scope.commands.register({
-      name:'delivery-benefit', description:'查看插件开销、实际拦截及潜在重试收益',
-      handler: ({agent}) => ({kind:'success', text:benefitReport(state(agent), usage.get(agent.session))}),
-    }))
-    scope.effect(() => scope.commands.register({
-      name: 'delivery-status',
-      description: '查看交付守卫状态与当前 Agent 的工具统计',
-      handler: ({ agent }) => {
-        const stats = state(agent)
-        const last = stats.last ? ` 最近：${feedback[stats.last]}` : ''
-        const counts = usage.get(agent.session)
-        const tokens = counts ? `模型响应 ${counts.steps} 次，输出 ${counts.reportedOutput ?? '—'} Token。` : ''
-        const review = reviews.get(agent)
-        const clock = timing.get(agent.session)
-        const elapsed = clock ? `${Math.max(0, Math.round(((clock.end ?? Date.now()) - clock.start) / 1000))} 秒，` : ''
-        const progress = review ? `本轮${elapsed}开发验证 ${review.validations} 次，变更后成功命令 ${review.checks?.size ?? 0} 种，正文核对 ${review.contentChecks ?? 0} 次，预览调用 ${review.renders} 次，长脚本 ${review.longScripts} 次，重复异常 ${review.repeated || review.repeatWrite ? '有' : '无'}。${phaseReport(review,clock)}` : ''
-        const closing = review?.closing
-        const stage = review?.stage ? `\n文档：${review.stage}。` : ''
-        const tail = closing ? `收尾提醒后：${Math.max(0,Math.round(((clock?.end ?? Date.now()) - closing.start)/1000))} 秒，工具 ${stats.calls - closing.calls} 次，输出 ${(counts?.output ?? 0) - closing.output} Token。` : ''
-        const live = read(agent)
-        const monitor = clock ? `\n监护：${live.phase}，工具 ${live.tools} 秒，非工具 ${live.nonTool} 秒，模型响应 ${live.responses} 次、${live.modelSeconds} 秒，响应均速 ${live.rate ?? '—'} Token/s，布局检查 ${live.layouts} 次，查看预览 ${live.images} 次。\n输出峰值 ${live.peak} Token，生成预算 ${live.generationBudget ?? '未声明'}。效率提示：${live.signals.join('、') || '无'}。` : ''
-        const ledger = clock ? `\n${tokenReport(clock)}\n目标：${live.purpose}，${live.delivery}；连续无新证据 ${live.idle} 轮，同目标失败 ${live.failures} 次，降级建议 ${live.fallbacks} 次。` : ''
-        return { kind: 'success', text: `极简+ · ${enforce ? '拦截' : '观察'}｜工具 ${stats.calls}，错误 ${stats.errors}，规则命中 ${stats.hits}。${tokens}${last}${progress}${stage}${tail}${estimates.report(clock)}${monitor}${ledger}\n项目记忆：${memory.status(agent)}` }
-      },
-    }), 'delivery-guard:status')
-  })
+  ctx.inject(['commands'], scope => monitorCommands(scope,read))
 }

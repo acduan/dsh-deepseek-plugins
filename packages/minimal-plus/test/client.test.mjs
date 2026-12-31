@@ -24,7 +24,7 @@ function fixture(browser = {}) {
   }
   const loader = { load: module => module.factory().apply(ctx) }
   runInNewContext(readFileSync(new URL('../client.js', import.meta.url), 'utf8'), {
-    document:browser.document, AbortController, clearTimeout,
+    document:browser.document, AbortController, clearTimeout, setTimeout, fetch:browser.fetch,
     ResizeObserver:class { observe() {} disconnect() {} },
     window: { innerWidth:800, innerHeight:600, ...browser.window, __ModuleLoader__: loader },
   })
@@ -38,12 +38,37 @@ test('init results reach the input without a chat message', () => {
   assert.deepEqual(notices, [['info', '/init · 已生成'], ['error', '/init · 文件已存在']])
 })
 
-test('reports replace each other, consume Escape and support close without input notices', () => {
+test('monitor renders only current-turn essentials and hides the key', async () => {
+  let cells
+  const keys = new EventTarget()
+  const close = {}
+  const elements = new Map()
+  function find(selector) {
+    if (!elements.has(selector)) elements.set(selector,{style:{},classList:{toggle() {}},replaceChildren(...items) {cells=items}})
+    return elements.get(selector)
+  }
+  const {listener} = fixture({
+    window:{addEventListener:keys.addEventListener.bind(keys),removeEventListener:keys.removeEventListener.bind(keys)},
+    fetch:async () => Response.json({elapsed:42,output:88,total:120,missing:0,responses:1,calls:3,errors:1}),
+    document:{body:{append() {}},createElement:()=>({
+      setAttribute() {},remove() {},append(...items) {this.items=items},
+      attachShadow:()=>({querySelector:find,querySelectorAll:()=>[{},close]}),
+    })},
+  })
+  listener('current','delivery-monitor',{kind:'success',text:'private-key'})
+  try {
+    await new Promise(resolve=>setImmediate(resolve))
+    assert.deepEqual(cells.map(cell=>cell.items[1].textContent),['0:42','—','3 / 1','—','88','120'])
+  } finally { close.onclick() }
+})
+
+test('monitor replaces the previous panel and supports drag, Escape and close', () => {
   const panels = new Set()
   const keys = new EventTarget()
   const {listener, notices} = fixture({
     window: {addEventListener:keys.addEventListener.bind(keys), removeEventListener:keys.removeEventListener.bind(keys)},
     document: {
+      hidden:true,
       body:{append:host => panels.add(host)},
       createElement:() => ({
         style:{},
@@ -53,18 +78,17 @@ test('reports replace each other, consume Escape and support close without input
           this.close = {}
           this.header = {setPointerCapture() {}}
           return {
-            querySelector:selector => selector === 'header' ? this.header : ({classList:{toggle() {}}, replaceChildren:report => { this.report = report.textContent }}),
+            querySelector:selector => selector === 'header' ? this.header : {},
             querySelectorAll:() => [{},this.close],
           }
         },
       }),
     },
   })
-  const send = text => listener('current','delivery-status',{kind:'success',text})
+  const send = text => listener('current','delivery-monitor',{kind:'success',text})
   send('初次')
   send('刷新')
   assert.equal(panels.size,1)
-  assert.equal([...panels][0].report,'刷新')
   const [panel] = panels
   const pointer = {isPrimary:true,button:0,pointerId:1,clientX:460,clientY:74,target:{closest:() => null}}
   panel.header.onpointerdown(pointer)
@@ -77,8 +101,7 @@ test('reports replace each other, consume Escape and support close without input
   const escape = () => keys.dispatchEvent(Object.assign(new Event('keydown',{cancelable:true}),{key:'Escape'}))
   assert.equal(escape(),false)
   assert.equal(panels.size,0)
-  listener('current','delivery-benefit',{kind:'success',text:'收益'})
-  assert.equal([...panels][0].report,'收益')
+  send('重新打开')
   ;[...panels][0].close.onclick()
   assert.equal(panels.size,0)
   assert.equal(escape(),true)
@@ -89,5 +112,6 @@ test('ignore unrelated commands and closed sessions', () => {
   const { listener, notices } = fixture()
   listener('closed', 'init', { kind: 'success', text: '已生成' })
   listener('current', 'compact', { kind: 'success', text: 'OK' })
+  for (const name of ['delivery-status','delivery-benefit']) listener('current',name,{kind:'success',text:'旧命令'})
   assert.deepEqual(notices, [])
 })

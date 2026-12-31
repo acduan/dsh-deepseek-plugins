@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { capabilityHint, rememberCapabilities } from '../capabilities.js'
 import { startMonitor, observeResponse } from '../monitor.js'
-import { tokenReport, newUsage, recordUsage, usageReport } from '../tokens.js'
+import { newUsage, recordUsage } from '../tokens.js'
 import { budgetOf, efficiencyHint } from '../efficiency.js'
 import { createEstimates } from '../estimates.js'
 
@@ -15,12 +15,12 @@ test('宿主总量优先，缓存及推理不重复相加，消息去重，缺�
   assert.equal(counts.input,23382)
   recordUsage(counts,{seq:2,data:{usage:{inputTokens:10,outputTokens:20,cacheReadTokens:5,cacheWriteTokens:7}}})
   assert.equal(counts.total,45448)
-  assert.match(usageReport(counts),/1 次总量估算/)
+  assert.equal(counts.derived,1)
   recordUsage(counts,{seq:3,data:{}})
   assert.equal(counts.missing,1)
 })
 
-test('按响应中的实际工具分配阶段，准备异常只报一次，预算误差用实际量作分母', () => {
+test('按响应中的实际工具分配阶段，准备异常只报一次', () => {
   const clock = {...startMonitor(0),generationBudget:10000}
   function emit(command, outputTokens) {
     const content = command ? [{type:'tool-call',name:'pwsh',arguments:JSON.stringify({command})}] : []
@@ -36,8 +36,7 @@ test('按响应中的实际工具分配阶段，准备异常只报一次，预�
   assert.match(efficiencyHint(clock,{}),/验收投入/)
   emit('',2000)
   assert.deepEqual(clock.phases,{准备:3000,生成:11000,验证:9000,收尾:2000})
-  clock.finished = true
-  assert.match(tokenReport(clock),/预算使用 250%，绝对百分比误差 60%/)
+  assert.equal(clock.output,25000)
 })
 
 test('环境能力按工作区和用途隔离，失败与过期失效', () => {

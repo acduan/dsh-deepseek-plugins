@@ -1,9 +1,9 @@
 {
   "name": "@local/dsh-minimal-plus",
-  "version": "0.12.5",
+  "version": "0.12.6",
   "private": true,
   "type": "module",
-  "description": "极简+ · 执行效率守卫：按需加载自定义技能、最短有效路径、自主规划与估时、分阶段 Token 分析、实时监护、项目记忆、环境复用及安全止损",
+  "description": "极简+ · 执行效率守卫：保留 DSH 极简工具，支持按需技能、项目记忆、预算校准、重复失败提醒和本轮实时监护。",
   "license": "MIT",
   "exports": {
     ".": "./feedback.js",
@@ -25,7 +25,6 @@
     "workflow.js",
     "estimates.js",
     "monitor.js",
-    "benefit.js",
     "efficiency.js",
     "progress.js",
     "session-output.js",

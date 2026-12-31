@@ -1,14 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { apply } from '../index.js'
+import { apply as installPanel } from '../feedback.js'
 import { risk } from '../policy.js'
 import { guidance } from '../protocol.js'
 
 function fixture(config) {
   const hooks = {}
   const commands = new Map()
+  const logs = []
+  let route
+  installPanel({inject:(_,register)=>register({effect:create=>create(),connection:{fetch:{register:entry=>{route=entry}}}})})
   const agent = { session: { header: { cwd: process.cwd() } } }
   const ctx = {
+    logger:{info:line=>logs.push(line)},
     on(event, handler) { hooks[event] = handler },
     systemPrompt: { section: section => assert.match(section.text, /未验证/) },
     inject: (_, register) => register({ effect: create => create(), commands: { register: command => commands.set(command.name,command.handler) } }),
@@ -28,10 +33,16 @@ function fixture(config) {
     return decision.messages.at(-1)?.content[0].text ?? ''
   }
   const emit = (type, time, data) => hooks['session/event'](agent.session, {type,time,data})
-  const report = () => commands.get('delivery-status')({agent}).text
-  const benefit = () => commands.get('delivery-benefit')({agent}).text
-  return { call, step, emit, report, benefit, record: usage => emit('assistant/message', undefined, {usage}) }
+  const report = async () => {
+    const key = commands.get('delivery-monitor')({agent}).text
+    return (await route.fetch(new Request('http://localhost/',{headers:{'x-monitor-key':key}}))).json()
+  }
+  return { call, step, emit, report, logs, commands, record: usage => emit('assistant/message', undefined, {usage}) }
 }
+
+test('守卫只注册实时监护命令', () => {
+  assert.deepEqual([...fixture().commands.keys()],['delivery-monitor'])
+})
 
 test('同目标核验异常聚合，辅助写入与无关读取不清零，断言失败不建议跳过', async () => {
   const {emit,step,call,report,record} = fixture({autoMemory:false})
@@ -46,13 +57,14 @@ test('同目标核验异常聚合，辅助写入与无关读取不清零，断�
   assert.doesNotMatch(await step(1),/核验工具自身/)
   await fail('node audit.mjs one.csv')
   assert.match(await step(1),/核验工具自身/)
-  assert.match(report(),/同目标失败 2 次，降级建议 1 次/)
+  assert.equal((await report()).failures,2)
+  assert.equal((await report()).fallbacks,1)
   assert.doesNotMatch(await step(1),/核验工具自身/)
   await step(2,'核验 HTML')
   await fail('python check.py index.html','AssertionError: missing column')
   await fail('node verify.js index.html','AssertionError: missing column')
   assert.doesNotMatch(await step(2),/核验工具自身/)
-  assert.match(report(),/核验未通过/)
+  assert.equal((await report()).delivery,'核验未通过')
 })
 
 test('精确重复核验可拦截，换工具、修复核验器或进入新轮后允许执行', async () => {
@@ -85,12 +97,13 @@ test('按响应而不是并行工具计数，通用验收后检测停滞，真�
     await check()
     const message = await step(1)
     if (round === 3) assert.match(message,/收尾后/)
-    assert.match(report(),new RegExp(`连续无新证据 ${round} 轮`))
+    assert.equal((await report()).idle,round)
   }
   record({outputTokens:30})
   await call('edit',{file_path:'index.ts'})
   await step(1)
-  assert.match(report(),/已变更，待核验；连续无新证据 0 轮/)
+  assert.equal((await report()).delivery,'已变更，待核验')
+  assert.equal((await report()).idle,0)
 })
 
 test('纯知识问答跳过专项指引，局部修改不附带构建探测', () => {
@@ -128,35 +141,33 @@ test('单文件表头只给相关指引，分开记录布局和预览，轻量�
   for (let count=0;count<3;count++) assert.equal(await call('read_image',{file_path:`${count}.png`}), 'allow')
   assert.match(await step(1),/合并核对/)
   assert.equal(await step(1),'')
-  assert.match(report(),/视觉核对.*布局检查 1 次，查看预览 3 次/)
+  const live = await report()
+  assert.equal(live.phase,'视觉核对')
+  assert.equal(live.layouts,1)
+  assert.equal(live.images,3)
 })
 
-test('收益只按失败组估算一次，区分环境，脚本修复后允许回归', async () => {
-  const {call,benefit,record} = fixture({autoMemory:false})
-  record({inputTokens:400,outputTokens:35})
+test('重复失败按环境隔离，脚本修复后允许回归', async () => {
+  const {call} = fixture({autoMemory:false})
   const args = {command:'npm test',env:{MODE:'private'}}
   await call('pwsh',args,'failed')
   await call('pwsh',args,'failed')
   assert.equal(await call('pwsh',{...args,command:'  npm test  '}),'deny')
   assert.equal(await call('pwsh',args),'deny')
   assert.equal(await call('pwsh',{...args,env:{MODE:'other'}}),'allow')
-  assert.match(benefit(), /输入 400，输出 35/)
-  assert.match(benefit(), /重复验证失败 2 次.*\n.*\n.*1 组/)
-  assert.doesNotMatch(benefit(),/private|npm test/)
   await call('pwsh',{command:'Set-Content file.js fixed'})
   assert.equal(await call('pwsh',args),'allow')
 })
 
-test('观察命中不折算收益', async () => {
-  const {call,benefit} = fixture({enforce:false,failureLimit:1})
+test('观察模式不拦截重复失败', async () => {
+  const {call,logs} = fixture({enforce:false,failureLimit:1})
   await call('pwsh',{command:'npm test'},'failed')
   assert.equal(await call('pwsh',{command:'npm test'}),'allow')
-  assert.match(benefit(), /仅观察 1 次/)
-  assert.match(benefit(), /暂无可比样本/)
+  assert.equal(logs.length,1)
 })
 
 test('普通脚本重复失败和跨命令重复验证只提醒，不硬拦截', async () => {
-  const {call,step,benefit} = fixture({autoMemory:false})
+  const {call,step} = fixture({autoMemory:false})
   await step(1,'开发')
   for (const command of ['python task.py','python other.py','python task.py']) {
     assert.equal(await call('pwsh',{command},'failed'),'allow')
@@ -167,7 +178,6 @@ test('普通脚本重复失败和跨命令重复验证只提醒，不硬拦截',
     await call('pwsh',{command},{content:[{type:'text',text:'10 passed'}]})
   }
   assert.match(await step(1), /重复成功/)
-  assert.match(benefit(), /重复操作提醒 2 次/)
 })
 
 test('初估独立于 Token 事件，超时只统计不注入，结束后按初估对比', async () => {
@@ -180,7 +190,8 @@ test('初估独立于 Token 事件，超时只统计不注入，结束后按初�
   assert.equal(await step(1), '')
   emit('assistant/message', Date.now(), {message:{content:'预计 2–3 分钟'}})
   emit('turn/end', start + 110000)
-  assert.match(report(), /初估 60–100 秒，实际 110 秒，超时 10 秒/)
+  assert.equal((await report()).initial.high,100)
+  assert.equal((await report()).elapsed,110)
   emit('turn/start', Date.now() - 120000)
   await step(2,'你好')
   emit('assistant/message', Date.now(), {message:{content:'预计 1–1.5 分钟'}})
@@ -189,7 +200,7 @@ test('初估独立于 Token 事件，超时只统计不注入，结束后按初�
 })
 
 test('模型计划扩展和高输出分开提示，不重复打扰，不跨轮', async () => {
-  const {emit,step,record,report,benefit} = fixture({autoMemory:false})
+  const {emit,step,record,report} = fixture({autoMemory:false})
   emit('turn/start',Date.now())
   await step(1,'给出简单管理后台表头，5种风格在同一html文件')
   emit('assistant/message',Date.now(),{message:{content:'预计 180–300 秒｜标准｜制作表头、排序、筛选'},usage:{outputTokens:192}})
@@ -198,8 +209,7 @@ test('模型计划扩展和高输出分开提示，不重复打扰，不跨轮',
   assert.match(await step(1),/单次峰值 30954/)
   record({outputTokens:40197})
   assert.equal(await step(1),'')
-  assert.match(report(),/输出峰值 40197/)
-  assert.match(benefit(),/效率提醒 2 次/)
+  assert.equal((await report()).peak,40197)
   emit('turn/start',Date.now())
   await step(2,'第二次')
   assert.equal(await step(2),'')
@@ -262,12 +272,11 @@ test('五条执行规则随守卫注册一次，不依赖用户关键词', () =>
 })
 
 test('同一文档两次复验一致才追加提醒，不影响精调要求', async () => {
-  const {call,step,report,record} = fixture({autoMemory:false})
+  const {call,step} = fixture({autoMemory:false})
   const render = (name,pass=true) => call('pwsh',{command:'$doc.ExportAsFixedFormat($pdf,17)'},{content:[{type:'text',text:`saved ${name}.docx\nverify: body_equal=${pass}`}]})
   await step(1,'生成 Word')
   for (let count=0; count<3; count++) await render('item')
   assert.match(await step(1),/多次生成预览/)
-  record({outputTokens:123})
   await render('item')
   await render('second')
   assert.equal(await step(1),'')
@@ -277,11 +286,9 @@ test('同一文档两次复验一致才追加提醒，不影响精调要求', as
   await render('second')
   assert.match(await step(1),/同一文档/)
   assert.equal(await step(1),'')
-  assert.match(report(),/收尾提醒后：.*工具 5 次，输出 123 Token/)
   await step(2,'对 Word 逐页优化')
   for (let count=0; count<5; count++) await render('item')
   assert.equal(await step(2),'')
-  assert.doesNotMatch(report(),/收尾提醒后/)
 })
 
 test('异常提示区分最后一帧，每轮只提醒一次，不拦截修复', async () => {
@@ -315,11 +322,12 @@ test('引用转文档限制未指定的 ZIP 读取，显式指定和其他任务
 })
 
 test('内部失败同时影响统计、预览与重复验证守卫', async () => {
-  const {step,call,report} = fixture({autoMemory:false,failureLimit:1})
+  const {step,call,report,emit} = fixture({autoMemory:false,failureLimit:1})
+  emit('turn/start',Date.now())
   await step(1,'生成 Word')
   const args = {code:'page.get_pixmap(); npm test'}
   await call('cua_run_code',args,{isError:false,content:[{type:'text',text:'status 1 stderr Traceback (most recent call last):'}]})
-  assert.match(report(), /错误 1.*预览调用 0 次/)
+  assert.equal((await report()).errors,1)
   assert.equal(await call('cua_run_code',args),'deny')
 })
 
@@ -370,13 +378,14 @@ test('正常编译与输出重定向不误报，写入越界仍拦截', () => {
 })
 
 test('自定义失败匹配、命令隔离及输出计数', async () => {
-  const {call, report, record} = fixture({failureLimit:1,verifyPatterns:['CHECKME']})
+  const {call, report, record, emit} = fixture({failureLimit:1,verifyPatterns:['CHECKME']})
+  emit('turn/start',Date.now())
   await call('pwsh',{command:'CHECKME'},'oops')
   assert.equal(await call('pwsh',{command:'CHECKME'}),'deny')
   assert.equal(await call('pwsh',{command:'npm test'}),'allow')
   record({outputTokens:31})
   record({outputTokens:42})
-  assert.match(report(), /73 Token/)
+  assert.equal((await report()).output,73)
 })
 
 test('数据库清理与脚本撰写分开，保留带条件的测试清理', () => {
@@ -419,9 +428,9 @@ test('相同失败止损，修复后仍可回归，成功不设总次数', async
   for (let round = 0; round < 5; round++) assert.equal(await call('pwsh', args), 'allow')
 })
 
-test('观察模式只计数，不回显命令或参数', async () => {
-  const {call, report} = fixture({enforce:false})
+test('观察模式只记录原因，不回显命令或参数', async () => {
+  const {call, logs} = fixture({enforce:false})
   assert.equal(await call('execute_sql', {sql:'DELETE FROM private_table'}), 'allow')
-  assert.match(report(), /观察.*命中 1/)
-  assert.doesNotMatch(report(), /private_table/)
+  assert.equal(logs.length,1)
+  assert.doesNotMatch(logs[0], /private_table/)
 })

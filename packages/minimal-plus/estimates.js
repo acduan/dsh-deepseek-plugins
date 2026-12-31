@@ -160,17 +160,5 @@ export function createEstimates(ctx) {
     return ''
   }
 
-  function report(clock) {
-    if (!clock?.category) return ''
-    const rows = history.get(clock.category)
-    const baseline = rows?.length ? summary(rows) : '暂无样本'
-    const prefix = `\n估时（${categories[clock.category]}）：${baseline}。`
-    if (!clock.estimate) return prefix + '未识别本轮估时。'
-    const { low, high } = clock.estimate
-    const elapsed = ((clock.end ?? Date.now()) - clock.start) / 1000
-    const result = elapsed > high ? `超时 ${Math.ceil(elapsed - high)} 秒` : clock.end == null ? '进行中' : elapsed < low ? `提前 ${Math.ceil(low - elapsed)} 秒` : '区间内'
-    const change = clock.revised ? `修订 ${clock.revisions} 次，当前 ${clock.revised.low}–${clock.revised.high} 秒${clock.adjusted ? '（按已用+剩余校正）' : ''}。` : ''
-    return `${prefix}${clock.strategy ?? '未声明'}模式，初估 ${low}–${high} 秒，${clock.end == null ? '已用' : '实际'} ${Math.round(elapsed)} 秒，${result}。${change}`
-  }
-  return { observe, reminder, report }
+  return { observe, reminder }
 }
