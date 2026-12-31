@@ -6,6 +6,15 @@ export function scriptOf(exec) {
   return typeof script === 'string' ? script : ''
 }
 
+export function shellFailureHint(name,script,text) {
+  if (!/^(pwsh|bash|shell|exec_command)$/.test(name)) return ''
+  if (/\b(?:ENAMETOOLONG|E2BIG)\b|argument list too long/i.test(text)) return '命令过长。先确认已有内容，改用短脚本或分段追加，避免重发整个文件。'
+  if (name !== 'pwsh') return ''
+  if (/<<-?\s*['"]?\w+['"]?\s*\r?\n/.test(script)) return '当前是 PowerShell，内嵌脚本请用 Here-String 配合管道，不使用 Bash 的 << 写法。'
+  if (/[“”]/.test(script) && /^\s*\[exit code: 1\]\s*$/.test(text)) return 'PowerShell 字符串可能受弯引号影响。用 [char]0x201C 和 [char]0x201D 保留原字符，先检查已写入的内容。'
+  return ''
+}
+
 export function failedOutput(text) {
   return /\[exit code: -?[1-9]\d*\]\s*$/i.test(text) ||
     /^(?:\s*(?:\[INFO\]\s+)?BUILD (?:FAILURE|FAILED)\b|\s*Traceback \(most recent call last\):|ModuleNotFoundError:|Error: sandbox-local:|npm (?:ERR!|error) code |\s*ERR_PNPM_|\s*ELIFECYCLE\b|\s*ERROR \d+ \([A-Z0-9]+\):|\s*ORA-\d+:)/im.test(text) ||

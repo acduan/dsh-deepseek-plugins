@@ -15,6 +15,8 @@
 
 ## 技能和记忆
 
+Windows 持久 PowerShell 使用 `-NoLogo -NoProfile -NonInteractive`，不会加载个人配置或等待交互输入。请使用显式参数代替 `Read-Host`。Bash 沿用 DSH 原生启动方式。两端遇到命令过长时会提示分段执行，不自动改写或重试命令。
+
 将带 `name` 和 `description` 的 `SKILL.md` 放入用户或项目的 `.dsh/skills/<技能名>/`。输入 `/技能名 需求` 指定技能，也可由模型按需选择。
 
 可写主会话可以维护 `AGENTS.md` 的自动标记区及 `PROJECT_EXPERIENCE.md`。手写规则放在标记区外；如不希望自动写入，在 `cordis.patch.yml` 的 `focus-guard` 配置中设置 `autoMemory: false`。

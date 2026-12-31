@@ -74,7 +74,6 @@
                 name: '@deepseek-ai/dsh-compaction-basic'
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
-          # 与内置 minimal 相同的持久 Shell 组；不在这里加 tool-bash/tool-pwsh。
           - id: persistent-shell
             name: cordis:group
             group: true
@@ -106,6 +105,7 @@
                 disabled: !!js process.platform !== 'win32'
                 config:
                   shellDialect: pwsh
+                  shellArgs: ['-NoLogo', '-NoProfile', '-NonInteractive']
                   timeoutMs: 300000
               - id: persistent-pwsh
                 name: '@deepseek-ai/dsh-tool-pwsh-persistent'

@@ -44,6 +44,29 @@ test('守卫只注册实时监护命令', () => {
   assert.deepEqual([...fixture().commands.keys()],['delivery-monitor'])
 })
 
+test('Shell 纠偏只针对失败命令，区分方言且同类提示不重复', async () => {
+  const {step,call} = fixture({autoMemory:false})
+  const heredoc = {command:`python - <<'PY'\nprint(1)\nPY`}
+  await step(1,'转换数据')
+  await call('bash',heredoc,'[exit code: 1]')
+  assert.doesNotMatch(await step(1),/Here-String/)
+  await call('pwsh',heredoc,'[exit code: 1]')
+  assert.match(await step(1),/Here-String/)
+  await call('pwsh',heredoc,'[exit code: 1]')
+  assert.doesNotMatch(await step(1),/Here-String/)
+  await step(2,'开发')
+  const quoted = {command:`Write-Output '“原文”'`}
+  await call('pwsh',quoted)
+  assert.doesNotMatch(await step(2),/0x201C/)
+  await call('pwsh',quoted,'[exit code: 1]')
+  assert.match(await step(2),/0x201C/)
+  await call('bash',{command:'node build.js'},'spawn E2BIG')
+  assert.match(await step(2),/分段追加/)
+  await step(3,'开发')
+  await call('pwsh',{command:'node build.js'},'spawn ENAMETOOLONG')
+  assert.match(await step(3),/分段追加/)
+})
+
 test('同目标核验异常聚合，辅助写入与无关读取不清零，断言失败不建议跳过', async () => {
   const {emit,step,call,report,record} = fixture({autoMemory:false})
   emit('turn/start',Date.now())
@@ -363,7 +386,9 @@ test('长脚本失败后仅建议一次局部修补', async () => {
 })
 
 test('按任务选择规则，不依赖技能工具', () => {
-  assert.match(guidance('将引用整理成word'), /源日期/)
+  const document = guidance('将引用整理成word')
+  assert.match(document,/只用指定资料/)
+  assert.doesNotMatch(document,/先提取源日期|已送样|生成日期不得|HTML 不能证明/)
   assert.match(guidance('Java 项目迁移'), /回滚/)
   assert.equal(guidance('你好'), '')
 })
