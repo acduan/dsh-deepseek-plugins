@@ -4,6 +4,18 @@ import { apply } from '../feedback.js'
 import { classifyTurn, observeTime } from '../estimates.js'
 import { monitorCommands, observeResponse, snapshot, startMonitor, toolStarted, toolFinished } from '../monitor.js'
 
+test('内嵌 Python 制作与回读的输出归为生成，保留峰值响应耗时', () => {
+  const clock = startMonitor(0)
+  clock.stepStart = 1000
+  clock.last = 4000
+  const command = `@'\nfrom docx import Document\ndoc.save(OUT)\nchk = Document(OUT)\n'@ | python -`
+  const message = {content:[{type:'tool-call',name:'pwsh',arguments:JSON.stringify({command})}]}
+  observeResponse(clock,{data:{step:13,message,usage:{outputTokens:37817}}})
+  const report = snapshot(clock,{},4000)
+  assert.equal(report.phases.生成,37817)
+  assert.deepEqual(report.peakResponse,{step:13,phase:'生成',tokens:37817,seconds:3})
+})
+
 test('并行工具只计墙钟时间，响应按对应步骤计速，轮次结束冻结', () => {
   const clock = startMonitor(1000)
   clock.stepStart = 2000

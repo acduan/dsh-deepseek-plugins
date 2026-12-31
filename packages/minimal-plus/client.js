@@ -95,12 +95,19 @@ window.__ModuleLoader__.load({
         find('#signals').textContent = data.signals?.length ? `本轮提示：${data.signals.join('、')}` : ''
         const measured = data.responses > (data.missing ?? 0)
         const values = [
+          ['极简+ 运行版本',data.pluginVersion ?? '未知'], ['产物修订 · 推断',data.revisions == null ? '未归因' : `${data.unknownWrites ? '≥' : ''}${data.revisions} 次`],
+          ['首次识别写入',duration(data.firstArtifact)], ['首写 / 修订 Token · 推断',data.trackedWrites && measured ? `${data.initialTokens} / ${data.revisionTokens}` : '未归因'],
+          ['实测变更',`${data.observedWrites ?? 0} 次`], ['分段续写',`${data.fragments ?? 0} 次`],
+          ['关联预览',`${data.previewChecks ?? 0} 次`], ['辅助写入',`${data.auxiliaryWrites ?? 0} 次`],
+          ['首个核验或预览',duration(data.firstVerified)],
+          ['初版候选 · 推断',duration(data.firstCandidate)], ['必要修复 / 待判断修订',`${data.repairs ?? 0} / ${data.refinements ?? 0}`],
           ['已用时间',duration(data.elapsed)], ['工具调用 / 失败',`${data.calls} / ${data.errors}`],
           ['开发验证',`${data.validations} 次`], ['布局检查 / 查看预览',`${data.layouts ?? 0} / ${data.images ?? 0}`],
           ['同目标失败',`${data.failures ?? 0} 次`], ['降级建议',`${data.fallbacks ?? 0} 次`],
           ...(data.target ? [['当前估时',range(data.target)], ['预计剩余',data.remaining?.map(duration).join('–') ?? '—']] : []),
-          ['工具用时',duration(data.tools)], ['非工具耗时',duration(data.nonTool)],
-          ['首次响应结束',duration(data.firstResponse)], ['模型响应耗时',duration(data.modelSeconds)],
+          ['工具用时',duration(data.tools)], ['模型响应耗时',duration(data.modelSeconds)],
+          ['首次响应结束',duration(data.firstResponse)], ['非工具耗时（含模型）',duration(data.nonTool)],
+          ...(data.peakResponse ? [['峰值步骤 · 推断',`#${data.peakResponse.step} ${data.peakResponse.phase}`],['峰值响应耗时',duration(data.peakResponse.seconds)]] : []),
           ['模型响应',`${data.responses ?? 0} 次`], ['单次峰值 · Token',measured ? data.peak.toLocaleString() : '—'],
           ['输出 Token',measured ? data.output.toLocaleString() : '—'], ['响应均速 · Token/s',data.rate ?? '—'],
           ['输入含缓存', data.input?.toLocaleString() ?? '—'], [data.incomplete ? '总量 · 不完整' : data.derived ? '总量 · 含估算' : '总量',data.total?.toLocaleString() ?? '—'],

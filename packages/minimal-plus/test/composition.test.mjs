@@ -177,7 +177,9 @@ test('minimal core rows still match the shipped minimal preset', (t) => {
   const minimal = (id) => shipped.plugins.find((item) => item.id === id)
   assert.deepEqual(plugin('tool-fs'), minimal('tool-fs'))
   assert.deepEqual(plugin('compaction'), minimal('compaction'))
-  assert.deepEqual(plugin('persistent-shell'), minimal('persistent-shell'))
+  const expectedShell = minimal('persistent-shell')
+  expectedShell.config.find((row) => row.id === 'terminal-pwsh').config.shellArgs = ['-NoLogo', '-NoProfile', '-NonInteractive']
+  assert.deepEqual(plugin('persistent-shell'), expectedShell)
   assert.equal(plugin('persona').config.prefix.split('\n')[0], minimal('persona').config.prefix)
 })
 
@@ -194,6 +196,7 @@ test('the persistent shell keeps only the platform terminal tool', (t) => {
   assert.equal(byId('persistent-pwsh').disabled.__jsExpr, "process.platform !== 'win32'")
   assert.equal(byId('terminal-pwsh').disabled.__jsExpr, "process.platform !== 'win32'")
   assert.equal(byId('terminal-pwsh').config.shellDialect, 'pwsh')
+  assert.deepEqual(byId('terminal-pwsh').config.shellArgs, ['-NoLogo', '-NoProfile', '-NonInteractive'])
   for (const id of ['terminal-bash', 'persistent-bash', 'terminal-pwsh', 'persistent-pwsh']) {
     assert.equal(byId(id).config.timeoutMs, 300000)
   }

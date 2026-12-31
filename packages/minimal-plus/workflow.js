@@ -104,7 +104,20 @@ export function trackVisual(review, exec, script, output, time) {
   }
 }
 
+export function writesArtifact(script) {
+  if (!script) return false
+  if (/\.(?:SaveAs2?|ExportAsFixedFormat)\s*\(/i.test(script)) return true
+  const writes = /(?:^|;\s*)(?:[\w.]+\.(?:save|to_csv|to_excel|savefig)\s*\(\s*([^,\r\n)]+)|(?:[\w.]+|Path\([^)]+\))\.write_(?:bytes|text)\s*\(|(?:with\s+)?open\([^,\n]+,\s*(?:mode\s*=\s*)?['"][wax][bt+]*['"])/gm
+  for (const match of script.matchAll(writes)) {
+    const target = match[1]?.trim()
+    if (!target || /^['"][^'"]+['"]$/.test(target)) return true
+    if (/^\w+$/.test(target) && !new RegExp(`\\b${target}\\s*=\\s*(?:io\\.)?(?:BytesIO|StringIO)\\(`).test(script)) return true
+  }
+  return false
+}
+
 export function isEdit(exec, script) {
+  if (writesArtifact(script)) return true
   return /^(?:write|edit|apply_patch|create_file|fs_write|str_replace)$/.test(exec.name) || /\b(?:writeFile(?:Sync)?\(|Add-Content\b|Set-Content\b|Out-File\b|WriteAll(?:Text|Bytes)\()|(?:^|\s)>>?\s*['"]?[\w./\\-]+\.(?:java|js|ts|vue|sql|py|html?)\b/i.test(script)
 }
 

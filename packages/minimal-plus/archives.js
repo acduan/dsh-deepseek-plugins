@@ -1,4 +1,6 @@
 import path from 'node:path'
+import { pythonPaths } from './python-paths.js'
+import { artifactPaths } from './artifact-paths.js'
 import { scriptOf } from './execution.js'
 import { within } from './policy.js'
 
@@ -27,6 +29,7 @@ export function updateArchiveAccess(grants, request, root) {
   let current = []
   for (const clause of request.replaceAll('`','"').split(/[。；;，,\r\n]|(?:并且|并|然后)(?=解压|列出|读取)|(?=不要解压|不能解压|禁止解压|不解压)/)) {
     const files = [...clause.matchAll(names)]
+    if (files.length && /启动|运行|执行|\b(?:run|start|launch)\b/i.test(clause) && !/读取|列出|解压|\b(?:read|list|extract)\b/i.test(clause) && files.every(match => /\.jar$/i.test(match[1] ?? match[2]))) continue
     if (files.length) {
       current = files.map(match => resolvePath(root,'',match[1] ?? match[2].replace(instruction,'').replace(/^(?:撤销|取消授权)/,''))).filter(Boolean)
     }
@@ -118,6 +121,55 @@ function resolveArchiveArgument(command, bindings, officePaths) {
   })
 }
 
+function officeChecks(source,root,folder) {
+  if (!root || typeof folder !== 'string') return source
+  const {directory,helper} = artifactPaths(source)
+  const paths = pythonPaths('.',helper && within(root,path.resolve(root,folder,helper)) ? directory : undefined)
+  let imported = false
+  return source.split('\n').map(line => {
+    if (/^\s*from zipfile import ZipFile\s*$/.test(line)) imported = true
+    paths.observe(line)
+    const check = /^\s*with\s+(?:zipfile\.)?ZipFile\((\w+)(?:,\s*['"]r['"])?\)\s+as\s+\w+:\s*$/.exec(line)
+    if (!check || !imported && !line.includes('zipfile.ZipFile')) return line
+    const file = resolvePath(root,folder,paths.resolve(check[1]))
+    return file && office.test(path.extname(file)) && !suffix.test(file) && within(root,file) ? '' : line
+  }).join('\n')
+}
+
+function buildMetadata(command,root,folder) {
+  const match = /^\s*(?:Get-Item|Get-ChildItem|Test-Path)\s+(?:-(?:Literal)?Path\s+)?(['"]?)((?:[\w.-]+[\\/])*(?:target|build[\\/]libs)[\\/](?:\*|[\w.-]+)\.jar)\1(?:\s*\|\s*Select-Object\s+(?:Name|FullName|Length|LastWriteTime)(?:\s*,\s*(?:Name|FullName|Length|LastWriteTime))*)?\s*$/i.exec(command)
+  if (!match) return false
+  const target = resolvePath(root,folder,match[2].replace('*','artifact'))
+  return target && within(root,target)
+}
+
+export function updateLaunchAccess(launches,request,root) {
+  for (const clause of request.split(/[。；;，,\r\n]/)) {
+    if (!/启动|运行|执行|\b(?:run|start|launch)\b/i.test(clause)) continue
+    if (denied.test(clause)) {
+      launches.clear()
+      continue
+    }
+    if (!/^\s*(?:请|允许|授权|请帮我)?(?:启动|运行|执行|run\b|start\b|launch\b)/i.test(clause)) continue
+    for (const match of clause.matchAll(names)) {
+      const file = match[1] ?? match[2].replace(/^(?:请|允许|授权)?(?:启动|运行|执行)/,'')
+      const target = resolvePath(root,'',file)
+      if (target && /\.jar$/i.test(target)) launches.add(target)
+    }
+  }
+}
+
+export function launchBlocked(launches,exec,root) {
+  const source = scriptOf(exec)
+  if (!/\bjava(?:\.exe)?['"]?\s+(?:-ArgumentList\s+)?['"]?-jar\b/i.test(source)) return false
+  const folder = exec.arguments?.workdir ?? exec.arguments?.cwd ?? ''
+  const files = [...source.matchAll(/-jar['"]?[,\s]+(?:['"]([^'"]+\.jar)['"]|([^'"\s;,]+\.jar)\b)/gi)]
+  return !files.length || files.some(match => {
+    const target = resolvePath(root,folder,match[1] ?? match[2])
+    return !target || !within(root,target) || !launches?.has(target)
+  })
+}
+
 export function archiveAllowed(grants, exec, root) {
   const args = exec.arguments ?? {}
   const allowed = (file,level) => {
@@ -136,9 +188,11 @@ export function archiveAllowed(grants, exec, root) {
   const changesFolder = /(?:^|[;&|\r\n])\s*(?:cd|chdir|Set-Location|Push-Location)\s|\b(?:os\.chdir|process\.chdir)\s*\(/i.test(source)
   const bindings = new Map()
   const officePaths = officeParameters(source)
-  for (const part of source.split(/[;\r\n]|&&|\|\|/)) {
+  const inspected = !changesFolder && source.includes('ZipFile(') ? officeChecks(source,root,args.workdir ?? args.cwd ?? '') : source
+  for (const part of inspected.split(/[;\r\n]|&&|\|\|/)) {
+    if (!changesFolder && buildMetadata(part,root,args.workdir ?? args.cwd ?? '')) continue
     const command = resolveArchiveArgument(part,bindings,officePaths)
-    const dedicated = archiveTool.test(command) || archiveApi.test(command) || unpackFlags.test(command)
+    const dedicated = archiveTool.test(command.replace(/-jar\b/gi,'')) || archiveApi.test(command) || unpackFlags.test(command)
     if (!dedicated && (!suffix.test(command) || !fileRead.test(command))) continue
     if (extensionFilter.test(command)) return false
     const files = [...command.matchAll(names)].map(match => match[1] ?? match[2])

@@ -1,26 +1,50 @@
 import { readFileSync } from 'node:fs'
 import { events } from '../session-output.js'
+import { pluginVersion, protocol } from '../protocol.js'
 import { classifyTurn, observeTime } from '../estimates.js'
 import { observeResponse, snapshot, startMonitor, toolFinished, toolStarted } from '../monitor.js'
 import { executionFailed, scriptOf } from '../execution.js'
 import { createReview, finishProgress, recordProgress, setTask, verification } from '../progress.js'
 
-function replay(file) {
+function* turns(file) {
+  let id, cwd, guard = false, batch, turn = 0, runtimeVersion = null, protocolMatch = null
+  for (const event of events(readFileSync(file))) {
+    if (event.type === 'session') id = event.id
+    if (event.type === 'session') cwd = event.cwd
+    if (event.type === 'turn/start') {
+      if (batch) yield batch
+      batch = {id,cwd,turn:++turn,guard,runtimeVersion,protocolMatch,rows:[]}
+    }
+    if (event.type === 'system/message') {
+      const text = JSON.stringify(event.data.message)
+      guard = text.includes('交付守卫')
+      runtimeVersion = text.match(/交付守卫：[^。]+。〔极简\+ v([\d.]+)〕/)?.[1] ?? null
+      protocolMatch = guard ? text.includes(JSON.stringify(protocol).slice(1,-1)) : null
+      if (batch) Object.assign(batch,{guard,runtimeVersion,protocolMatch})
+    }
+    if (batch) batch.rows.push(event)
+    if (event.type === 'turn/end' && batch) {
+      yield batch
+      batch = undefined
+    }
+  }
+  if (batch) yield batch
+}
+
+function replay({id,cwd,turn,guard,runtimeVersion,protocolMatch,rows}) {
   const pending = new Map()
   const review = createReview()
+  review.environment = cwd
   const signals = []
   const models = new Set()
-  let clock, id, closing, last, guard = false
-  for (const event of events(readFileSync(file))) {
+  let clock, closing, last
+  for (const event of rows) {
     const {type,time,data} = event
-    if (type === 'session') id = event.id
     if (type === 'turn/start') {
-      if (clock) throw new Error('仅支持单轮对照日志，不能混合多个任务')
       clock = startMonitor(time)
     }
     if (!clock || clock.end != null) continue
     clock.last = time
-    if (type === 'system/message') guard ||= JSON.stringify(data.message).includes('交付守卫')
     if (type === 'request/header') {
       const config = data.header.config
       models.add([config.provider,config.model,config.reasoningEffort].join(':'))
@@ -58,17 +82,27 @@ function replay(file) {
       const key = verification(exec)
       const failed = executionFailed(data.message,output,script || key || exec.name === 'execute_sql')
       toolFinished(clock,failed,time)
-      recordProgress(review,exec,output,failed,key,time)
+      recordProgress(review,exec,output,failed,key,time,clock)
     }
     observeTime(clock,event)
   }
   const report = snapshot(clock,review,clock.last)
-  return {id,guard,models:[...models],status:clock.outcome ?? (clock.end ? '已结束' : '未结束'),last,
+  return {id,turn,guard,models:[...models],status:clock.outcome ?? (clock.end ? '已结束' : '未结束'),last,
     delivery:report.delivery,responses:report.responses,calls:report.calls,errors:report.errors,
     output:report.output,missing:report.missing,nonTool:report.nonTool,unpaired:pending.size,
     afterReminder:closing ? {responses:clock.responses-closing.responses,output:clock.output-closing.output} : null,
+    elapsed:report.elapsed,tools:report.tools,modelSeconds:report.modelSeconds,peakResponse:report.peakResponse,
+    runtimeVersion,replayVersion:pluginVersion,protocolMatch,revisions:report.revisions,firstArtifact:report.firstArtifact,
+    initialTokens:report.initialTokens,revisionTokens:report.revisionTokens,
+    trackedWrites:report.trackedWrites,unknownWrites:report.unknownWrites,evidenceCount:report.evidenceCount,
+    fragments:report.fragments,observedWrites:null,
+    auxiliaryWrites:report.auxiliaryWrites,previewChecks:report.previewChecks,firstVerified:report.firstVerified,
+    firstCandidate:report.firstCandidate,repairs:report.repairs,refinements:report.refinements,executionChecks:report.executionChecks,artifactStates:report.artifactStates,
+    auxiliaryErrors:report.auxiliaryErrors,unresolvedChecks:report.unresolvedChecks,
     inferredPhases:report.phases,simulatedHints:signals}
 }
 
-if (!process.argv[2]) throw new Error('请提供单轮 session.v4.jsonl.zstd 路径')
-for (const file of process.argv.slice(2)) console.log(JSON.stringify(replay(file)))
+if (!process.argv[2]) throw new Error('请提供 session.v4.jsonl.zstd 路径')
+for (const file of process.argv.slice(2)) {
+  for (const turn of turns(file)) console.log(JSON.stringify(replay(turn)))
+}

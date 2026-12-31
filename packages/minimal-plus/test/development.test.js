@@ -4,6 +4,13 @@ import { collectEvidence, hints, experienceText, parseExperience } from '../expe
 import { executionFailed } from '../execution.js'
 import { guidance, documentRequest } from '../protocol.js'
 
+test('转换资料的来源限制不依赖 Office 格式', () => {
+  for (const task of ['整理会话成 Word','把 CSV 转为网页','导出 Markdown']) {
+    assert.match(guidance(task),/指定来源.*不联网.*脱敏/)
+  }
+  assert.doesNotMatch(guidance('开发 Java 项目'),/不联网/)
+})
+
 test('错误优先，不把图片路径或 HTTP 200 当执行结果', () => {
   for (const text of ['Export failed: preview.png not found','status 1 stderr','[INFO] BUILD FAILURE','BUILD FAILED in 2s','ERROR 1064 (42000): syntax','ORA-00942: table','npm error code 1']) {
     assert.equal(executionFailed({isError:false},text,true),true,text)

@@ -5,6 +5,25 @@ import { archiveAllowed, updateArchiveAccess } from '../archives.js'
 
 const root = process.cwd()
 
+test('Python 只读核验仅接受已确定的工作区内 Office 路径', () => {
+  const {run} = access()
+  const verify = (file,extra='') => run(`root = Path(r"${root}")\ndoc = root / "${file}"\n${extra}\nwith zipfile.ZipFile(doc) as archive:\n    archive.testzip()`)
+  assert.equal(verify('报告.docx'),true)
+  assert.equal(verify('../报告.docx'),false)
+  assert.equal(verify('报告.zip'),false)
+  assert.equal(verify('报告.docx','doc = other'),false)
+  assert.equal(verify('报告.docx','zipfile.ZipFile(other)'),false)
+})
+
+test('构建目录可查 JAR 元数据，不授予内容、解压或跨目录权限', () => {
+  const {run} = access()
+  assert.equal(run('Get-ChildItem pms-admin/target/*.jar | Select-Object Name, Length, LastWriteTime'),true)
+  assert.equal(run('Get-Item build/libs/app.jar | Select-Object FullName, Length'),true)
+  assert.equal(run('Get-Item ../target/app.jar'),false)
+  assert.equal(run('Get-Item target/app.jar | Get-Content'),false)
+  assert.equal(run('Get-Item target/app.jar; jar tf target/app.jar'),false)
+})
+
 function access(request = '') {
   const grants = new Map()
   const authorize = text => updateArchiveAccess(grants,text,root)

@@ -104,6 +104,7 @@
                 disabled: !!js process.platform !== 'win32'
                 config:
                   shellDialect: pwsh
+                  shellArgs: ['-NoLogo', '-NoProfile', '-NonInteractive']
                   timeoutMs: 300000
               - id: persistent-pwsh
                 name: '@deepseek-ai/dsh-tool-pwsh-persistent'

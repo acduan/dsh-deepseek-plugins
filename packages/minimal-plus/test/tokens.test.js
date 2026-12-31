@@ -4,6 +4,15 @@ import { capabilityHint, rememberCapabilities } from '../capabilities.js'
 import { startMonitor, observeResponse, snapshot } from '../monitor.js'
 import { newUsage, recordUsage } from '../tokens.js'
 
+test('仅复用有成功证据的 Windows 文档工具，失败后失效', () => {
+  const root = 'doc-check'
+  rememberCapabilities(root,'$doc.SaveAs($pdf,17)','PDF_BYTES=4321',false,0)
+  rememberCapabilities(root,'powershell -File render-pdf.ps1','RENDERED=page.png',false,0)
+  assert.match(capabilityHint(root,'Word',1),/Office COM.*Windows PDF/)
+  rememberCapabilities(root,'powershell -File render-pdf.ps1','',true,2)
+  assert.doesNotMatch(capabilityHint(root,'Word',3),/Windows PDF/)
+})
+
 test('宿主总量优先，缓存及推理不重复相加，消息去重，缺总量标估算', () => {
   const counts = newUsage()
   const event = {seq:1,data:{usage:{inputTokens:15254,outputTokens:22024,totalTokens:45406,cacheReadTokens:8128,reasoningTokens:3000}}}

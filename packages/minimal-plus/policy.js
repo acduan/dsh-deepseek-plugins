@@ -1,5 +1,6 @@
 import { realpathSync } from 'node:fs'
 import path from 'node:path'
+import { artifactPaths } from './artifact-paths.js'
 
 const shell = /^(pwsh|powershell|bash|sh|shell|terminal|exec_command)$/i
 const database = /^(sql|execute_sql|sql_query|db_execute|query_sql)$/i
@@ -39,6 +40,15 @@ function targets(name, args) {
   return [args.file_path ?? args.path ?? args.filePath ?? args.filename ?? args.target_file ?? args.file ?? args.target].flat().filter(file => typeof file === 'string')
 }
 
+function shellWrites(command) {
+  const literals = /@(['"])\r?\n[\s\S]*?^\1@|'(?:''|[^'\r\n])*'|"(?:`.|""|[^"`\r\n])*"/gm
+  return command.replace(literals,(literal,quote,offset) => {
+    if (literal.includes('$(')) return literal
+    if (/\s-Value\s+$/i.test(command.slice(Math.max(0,offset-32),offset))) return "''"
+    return literal.replaceAll('>', ' ')
+  })
+}
+
 export function risk(name, args, root, config = {}) {
   const check = file => {
     const dest = path.resolve(root, file)
@@ -52,10 +62,19 @@ export function risk(name, args, root, config = {}) {
   const isShell = shell.test(name)
   if (!isShell && !database.test(name)) return
   const command = String(args.command ?? args.cmd ?? args.query ?? args.sql ?? '')
+  if (isShell && /\b(?:Stop-Process|taskkill(?:\.exe)?|killall|pkill|tskill|TerminateProcess)\b|(?:^|[;|&\s])(?:kill|spps)\s+[-$\d\w]|\.Kill\s*\(|\bos\.kill\s*\(/im.test(command)) return 'process'
+  if (process.platform === 'win32' && config.headless && /^(?:pwsh|powershell)$/i.test(name) && command.length > 28000) return 'length'
   if (isShell && command.split(/[;|\r\n]/).some(part => scan.test(part) && driveRoot.test(part))) return 'scan'
   if (isShell && root && config.guardShellWrites !== false) {
-    if (tempWrite.test(command) || /\b(?:New-Item|mkdir)\b[^;\r\n]*\$env:(?:TEMP|TMP)\b/i.test(command)) return 'scope'
-    for (const part of command.split(/[;\r\n]/)) {
+    for (const file of artifactPaths(command).writes) {
+      const folder = args.workdir ?? args.cwd ?? ''
+      if (typeof folder !== 'string') return 'scope'
+      const reason = check(path.resolve(root,folder,file))
+      if (reason) return reason
+    }
+    const writes = /^(?:pwsh|powershell)$/i.test(name) ? shellWrites(command) : command
+    if (tempWrite.test(writes) || /\b(?:New-Item|mkdir)\b[^;\r\n]*\$env:(?:TEMP|TMP)\b/i.test(writes)) return 'scope'
+    for (const part of writes.split(/[;\r\n]/)) {
       const write = /(?:^|[|&\s])(?:Set-Content|Add-Content|Out-File|Clear-Content|(?:New|Set|Move|Copy|Remove|Rename)-Item(?:Property)?|mkdir|rmdir|del|move|copy|tee|touch|truncate|chmod|chown|cp|mv|rm|git\s+(?:apply|checkout|reset|clean|stash|commit|merge|rebase|pull|init|clone))\s+/i.exec(part)
       const redirect = /(?:^|\s)\d*>>?(?![>&])\s*(?:"([^"]+)"|'([^']+)'|([^\s;&|<>]+))/g
       for (const match of part.matchAll(redirect)) {
@@ -78,6 +97,9 @@ export function risk(name, args, root, config = {}) {
 }
 
 export const feedback = {
+  process: '不得自动终止进程。仅正常关闭本任务独占的文档和对象；文件被占用则保留并说明，不能为清理临时文件关闭共享应用。',
+  length: 'Windows 单次命令可能超出进程启动限制。按结构分段写入，每条控制在约 8,000 字符以内，先确认已有内容再追加。',
+  launch: '启动 Java 应用需要用户明确允许运行指定 JAR。请说明应用路径、端口及停止方式；查询构建信息无需启动。',
   archive: '压缩资源未获明确授权或路径无法确认。列目录、读取内容和解压落盘权限不同。不要换路径重试；确需使用时请用户指定文件及允许的操作。',
   protected: '禁止修改受保护路径。',
   scope: '超出本次任务允许的改动范围或路径无法确认。请使用工作区内路径。',

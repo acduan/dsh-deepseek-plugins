@@ -1,6 +1,8 @@
 import { visualRequest, javaRequest, documentRequest } from './protocol.js'
 
 const tools = [
+  ['Office COM 导出',/ExportAsFixedFormat|SaveAs2?\(/i,/\bPDF_BYTES=[1-9]\d*/i,documentRequest],
+  ['Windows PDF 渲染',/render[-_]pdf\.ps1/i,/^RENDERED=.+\.png\s*$/im,documentRequest],
   ['Node',/\bnode(?:\.exe)?\b/i,/\bv\d+\.\d+\.\d+\b/,visualRequest],
   ['Python',/\bpython(?:3|\.exe)?\b/i,/\bPython \d+\.\d+\.\d+\b/i,/python|文档|表格|excel|pdf/i],
   ['Java',/\bjava(?:\.exe)?\b/i,/(?:openjdk|java) version "[\d.]+/i,javaRequest],

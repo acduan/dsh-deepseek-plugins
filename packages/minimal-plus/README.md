@@ -1,4 +1,6 @@
-# 极简+ · 执行效率守卫 v1.2.0
+# 极简+ · 执行效率守卫 v1.2.9
+
+运行 `npm run benchmark` 复测 Java 满减、前端表单、CSV 对账、Word 回读、SVG 渲染和大屏筛选。需要 JDK、Chrome、带 python-docx 的 Python 3；可用 `BENCH_CHROME`、`BENCH_PYTHON` 指定可执行文件。输出位于命令打印的独立临时目录。
 
 **充足预算，最短路径，完整执行，集中验证，达标即停。**
 
@@ -38,10 +40,12 @@
 
 保留持久 Shell、`read_image`、项目指令和 `/compact`。在用户或项目 `.dsh/skills/<技能名>/SKILL.md` 的 YAML 中声明 `name` 和 `description`，可发送 `/技能名 需求` 或按需调用。技能不授予额外权限。
 
+Windows 下持久 PowerShell 使用 `-NonInteractive`，绕开交互式行编辑，保留跨调用的变量和工作目录。`Read-Host` 等需要人工输入的命令会报错，请改用显式参数。
+
 可写主会话可自动维护 `AGENTS.md` 的 `<!-- delivery-guard:begin -->` 至 `<!-- delivery-guard:end -->` 区域，以及 `PROJECT_EXPERIENCE.md` 的已识别经验。手写规则放在标记外。历史命令和近期可用工具只能帮助复用环境，不能代替本次验证。禁止自动写入的项目请设置 `autoMemory: false`。
 
 ## 验证与维护
 
-在插件源码目录运行 `node --test`。若要比对 Electron 内置预设，使用安装包的 Node 运行时，将 `DSH_INSTALL_DIR` 指向内置 `@deepseek-ai/dsh`。`node scripts/replay.mjs <单轮日志路径>` 可检查已有工具轨迹上的提示行为，不能代替实际重跑或证明节省了时间和 Token。
+在插件源码目录运行 `node --test`。若要比对 Electron 内置预设，使用安装包的 Node 运行时，将 `DSH_INSTALL_DIR` 指向内置 `@deepseek-ai/dsh`。`node scripts/replay.mjs <日志路径> ...` 按轮输出 JSON，逐轮重置证据和计时，不执行历史命令。模拟提示不能代替实际重跑或证明节省了时间和 Token。
 
 更多信息见[命令、配置与安全边界](docs/DETAIL.md)和[版本记录](CHANGELOG.md)。

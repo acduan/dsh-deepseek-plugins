@@ -5,6 +5,18 @@ import { apply as installPanel } from '../feedback.js'
 import { risk } from '../policy.js'
 import { guidance } from '../protocol.js'
 
+test('CSS 字符串和写入值不是重定向或路径', () => {
+  const check = command => risk('pwsh',{command},process.cwd())
+  const css = '.mark > i:nth-child(2) { inset: 8px; }'
+  for (const literal of [`@'\n${css}\n'@`, `"${css}"`, `'${css}'`]) {
+    assert.equal(check(`$css = ${literal}\nSet-Content ./dashboard.css $css`),undefined)
+    assert.equal(check(`$css = ${literal}\nSet-Content '../outside.css' $css`),'scope')
+  }
+  assert.equal(check('Add-Content -Path $target -Value "/* loader */"'),undefined)
+  assert.equal(check('Add-Content -Value "/* loader */" -Path ../outside.css'),'scope')
+  assert.equal(check(`echo "${css}" > ../outside.css`),'scope')
+})
+
 function fixture(config) {
   const hooks = {}
   const commands = new Map()
@@ -37,8 +49,36 @@ function fixture(config) {
     const key = commands.get('delivery-monitor')({agent}).text
     return (await route.fetch(new Request('http://localhost/',{headers:{'x-monitor-key':key}}))).json()
   }
-  return { call, step, emit, report, logs, commands, record: usage => emit('assistant/message', undefined, {usage}) }
+  const gate = command => hooks['tools/pre-execute']({name:'pwsh',arguments:{command},agent},()=>({kind:'allow'}))
+  return { gate, call, step, emit, report, logs, commands, record: usage => emit('assistant/message', undefined, {usage}) }
 }
+
+test('启动与读取独立授权，连续拒绝提醒不跨轮', async () => {
+  const {step,gate} = fixture({autoMemory:false})
+  await step(1,'读取 target/app.jar')
+  const command = 'java -jar target/app.jar'
+  assert.match((await gate(command)).reason,/启动 Java/)
+  assert.match((await gate(command)).reason,/连续被拒/)
+  await step(2,'允许启动 target/app.jar')
+  assert.equal((await gate(command)).kind,'allow')
+  assert.equal((await gate('jar tf target/app.jar')).kind,'deny')
+  assert.doesNotMatch((await gate('java -jar target/other.jar')).reason,/连续被拒/)
+  await step(3,'核实项目')
+  assert.equal((await gate(command)).kind,'deny')
+})
+
+test('预览描述变化不算新证据，持续停滞只补充一次提示', async () => {
+  const {step,call} = fixture({autoMemory:false})
+  await step(1,'设计大屏')
+  const hints = []
+  for (let round=0;round<5;round++) {
+    await call('read_image',{path:'screen.png',description:`检查 ${round}`})
+    hints.push(await step(1))
+  }
+  assert.match(hints[1],/相同预览/)
+  assert.match(hints[3],/多轮重复/)
+  assert.equal(hints[4],'')
+})
 
 test('守卫只注册实时监护命令', () => {
   assert.deepEqual([...fixture().commands.keys()],['delivery-monitor'])
@@ -342,6 +382,7 @@ test('执行目标与安全边界仅注册一次，不要求预算、模式或�
   apply({on() {}, inject() {}, systemPrompt:{section:section => sections.push(section)}})
   assert.equal(sections.length, 1)
   assert.equal(sections[0].name, 'focus-guard:protocol')
+  assert.equal(sections[0].text.includes('0x201C'),process.platform === 'win32')
   assert.doesNotMatch(sections[0].text,/轻量|标准模式|生成预算|预计 时长|调用工具前告知/)
   for (const rule of ['充足预算，最短路径，完整执行，集中验证，达标即停','已给路径直接访问目标','信息已足够就立即实施','回读实际产物并断言','安全边界','被拦截不得绕过','未验证']) {
     assert.equal(sections[0].text.split(rule).length, 2)
@@ -487,6 +528,41 @@ test('内部失败同时影响统计、预览与重复验证守卫', async () =>
   assert.equal((await report()).errors,1)
   assert.equal((await report()).delivery,'核验未通过')
   assert.equal(await call('cua_run_code',args),'deny')
+})
+
+test('历史 Word 任务：文本误读、弯引号和同一文件分段失败及时纠偏', async () => {
+  const {step,call,report,emit} = fixture({autoMemory:false})
+  emit('turn/start',Date.now())
+  const initial = await step(1,'整理成 Word')
+  if (process.platform === 'win32') assert.match(initial,/-X utf8[\s\S]+render-pdf\.ps1/)
+  await call('read_image',{file_path:'session-output.md'},'extension does not declare a supported image')
+  assert.match(await step(1),/Get-Content/)
+  assert.notEqual((await report()).delivery,'核验未通过')
+  await call('pwsh',{command:`Set-Content -Path make.py -Value '“资料”'`},'[exit code: 1]')
+  assert.match(await step(1),/0x201C/)
+  await call('pwsh',{command:'Get-Item make.py'})
+  await call('pwsh',{command:`Add-Content make.py 'another.txt'`},'[exit code: 1]')
+  assert.match(await step(1),/同一目标/)
+})
+
+test('核验器编码和渲染故障仅由同目标有效补验恢复，不能消除断言失败', async () => {
+  const {step,call,report,emit} = fixture({autoMemory:false})
+  emit('turn/start',Date.now())
+  await step(1,'核验 Word')
+  const run = (command,text,error=false) => call('pwsh',{command},{isError:error,content:[{type:'text',text}]})
+  await run('Set-Content validate_docx.py -Encoding UTF8 -Value $code; python validate_docx.py one.docx','UnicodeEncodeError: illegal multibyte sequence',true)
+  await run('python -X utf8 validate_docx.py other.docx','OK')
+  assert.equal((await report()).delivery,'工具异常，待补验')
+  await run('python -X utf8 validate_docx.py one.docx','OK')
+  assert.equal((await report()).delivery,'已有部分验收证据')
+  await run('powershell -File render_pdf.ps1 -PdfPath original.pdf','MethodNotFound',true)
+  await run('powershell -File render_pdf.ps1 -PdfPath other.pdf','RENDERED=page.png')
+  assert.equal((await report()).delivery,'工具异常，待补验')
+  await run('powershell -File render_pdf.ps1 -PdfPath original.pdf','RENDERED=page.png')
+  assert.equal((await report()).delivery,'已有部分验收证据')
+  await run('python validate_docx.py one.docx','AssertionError: wrong value',true)
+  await run('python validate_docx.py other.docx','OK')
+  assert.equal((await report()).delivery,'核验未通过')
 })
 
 test('两次同目标写入失败触发提醒，不要求脚本超过阈值', async () => {

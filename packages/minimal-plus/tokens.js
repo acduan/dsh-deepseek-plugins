@@ -51,4 +51,5 @@ export function allocateOutput(clock, message, tokens) {
   const stages = calls.map(stageOf)
   const phase = ['生成','验证','收尾'].find(name => stages.includes(name)) ?? (calls.length ? '准备' : clock.calls ? '收尾' : '生成')
   clock.phases[phase] += tokens
+  return phase
 }
