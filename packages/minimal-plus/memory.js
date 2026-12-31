@@ -113,9 +113,12 @@ async function readExperience({fs, root}, signal) {
 
 async function saveExperience(directory, state, signal) {
   const exists = directory.files.some(file => file.name === experienceFile)
-  if (!state.evidence.size && !exists) return false
+  if (!state.evidence.size && !exists) {
+    state.detail = state.candidates.size ? '证据不足，未创建经验文件' : '未识别可记录的项目经验'
+    return false
+  }
   const record = await readExperience({...directory, root:state.root}, signal)
-  if (!record) return false
+  if (!record) { state.detail = '经验文件不匹配，已保留'; return false }
   for (const [key, success] of state.evidence) {
     if (success) record.keys.add(key)
     else record.keys.delete(key)
@@ -126,6 +129,7 @@ async function saveExperience(directory, state, signal) {
   if (changed) {
     await directory.fs.writeText(record.target, updated, record.expected, signal, directory.policy)
   }
+  state.detail = `${experienceFile} ${changed ? '已写入' : '无变化'}，共 ${record.keys.size} 条`
   return true
 }
 
@@ -174,30 +178,32 @@ export function registerMemory(ctx, config) {
       if (decision.kind !== 'enter') return decision
       if (cache.get(agent)?.turn !== turn) {
         const root = cwd(agent)
-        cache.set(agent, {turn,root,active:Boolean(root && eligible(agent)),results:new Map(),evidence:new Map()})
+        cache.set(agent, { turn, root, active: Boolean(root && eligible(agent)), results: new Map(), evidence:new Map(), candidates:new Set(), supplied:0, status: '等待本轮代码变更' })
       }
       const state = cache.get(agent)
       if (!messages.length) return decision
       const request = messages.filter(message => message.source?.kind === 'user').flatMap(message => message.content).map(part => part.text ?? '').join('\n')
       if (directQuestion(request)) return decision
       if (cwd(agent) !== state.root || optOut.test(request) || /只(?:生成|输出|保存|创建|交付)|不要额外|only (?:create|output|save)/i.test(request)) state.active = false
-      if (!state.active) return decision
-      if (!state.documents && documentRequest.test(request)) {
+      if (!state.active) state.status = '本轮不自动维护'
+      else if (!state.documents && documentRequest.test(request)) {
         const current = await workspace(ctx, agent, signal, state.root)
         if (current) state.documents = await documentVersions(current, state.root, signal)
+        state.status = state.documents ? '等待根目录文档变更' : '文档快照不可用，已跳过'
       }
-      if (!state.loaded && (documentRequest.test(request) || isDevelopment(request))) {
+      if (state.active && !state.loaded && (documentRequest.test(request) || isDevelopment(request))) {
         state.loaded = true
         const scope = access(ctx, agent, state.root)
         const record = scope && await readExperience(scope, signal)
         const selected = record && hints(record.keys, request)
         if (selected) {
+          state.supplied = selected.split('\n').length
           const text = `<system-reminder>已选取本项目相关经验，不必重复读取经验文件。直接尝试下列方法，失败再探测。历史经验不是本轮验收结论：\n${selected}</system-reminder>`
           return {...decision, messages:[...(decision.messages ?? messages), {id:randomUUID(),role:'user',source:{kind:'focus-guard'},content:[{type:'text',text}]}]}
         }
       }
     } catch {
-      cache.set(agent, {turn,active:false})
+      cache.set(agent, {turn, active:false, status:'无法读取会话模式或工作区，已跳过'})
     }
     return decision
   })
@@ -211,7 +217,11 @@ export function registerMemory(ctx, config) {
           if (after && before !== after) { state.changed = file; break }
         }
       }
-      if (!state.changed && !(state.documents && state.toolSucceeded)) return
+      if (!state.changed && !(state.documents && state.toolSucceeded)) {
+        state.status = '未确认代码或文档写入，已跳过'
+        return
+      }
+      state.status = '未匹配可写项目，已跳过'
       if (signal.aborted || cwd(agent) !== state.root || !eligible(agent)) return
       const directory = await workspace(ctx, agent, signal, state.root)
       if (!directory) return
@@ -221,23 +231,32 @@ export function registerMemory(ctx, config) {
         for (const [name, version] of after ?? []) {
           if (state.documents.get(name) !== version) documents.add(formats.get(path.extname(name).toLowerCase()))
         }
-        if (!documents.size && !state.changed) return
+        if (!documents.size && !state.changed) { state.status = '未确认根目录文档变更，已跳过'; return }
       }
       const current = await project(directory, signal, [...documents], state.changed)
       if (!current) return
       const { text, labels, info, fs, target, policy } = current
       const summary = updateBlock(text, labels, state.results, [...documents])
-      if (summary === null) return
+      if (summary === null) { state.status = '标记冲突，已保留原件'; return }
       const indexed = await saveExperience(directory, state, signal)
       const updated = indexed ? updateBlock(text, labels, state.results, [...documents], true) : summary
-      if (updated === text) return
+      if (updated === text) { state.status = '已核对，无变化'; return }
       const expected = info ? {kind:'replaceIfVersion', version:info.version} : {kind:'createIfAbsent'}
       await fs.writeText(target, updated, expected, signal, policy)
+      state.status = `${info ? '已更新' : '已创建'} AGENTS.md · ${[...labels, ...documents].join('、')}`
     } catch {
-      ctx.logger?.debug?.('项目记忆读写失败，未强制覆盖')
+      state.status = '读取或写入冲突，未强制覆盖'
     }
   })
   return {
+    status(agent) {
+      if (!enabled) return '自动维护已关闭'
+      const state = cache.get(agent)
+      if (!state?.active) return state?.status ?? '自动维护已启用'
+      const accepted = [...state.evidence.values()].filter(Boolean).length
+      const summary = `本轮经验候选 ${state.candidates.size}，采纳 ${accepted}，历史注入 ${state.supplied}`
+      return [state.status, summary, state.detail].filter(Boolean).join(' · ')
+    },
     async before(exec) {
       const state = cache.get(exec.agent)
       if (!state?.active || state.changed || state.shell?.size >= 16) return
@@ -247,7 +266,7 @@ export function registerMemory(ctx, config) {
         state.pending ??= new WeakMap()
         state.pending.set(exec, [file, await snapshot(file)])
       } catch {
-        ctx.logger?.debug?.('无法确认 Shell 写入，已跳过记忆更新')
+        state.status = '无法确认 Shell 写入，已跳过'
       }
     },
     observe(exec, error, output = '', repeatedUnpack = false, linked) {
@@ -262,8 +281,8 @@ export function registerMemory(ctx, config) {
       }
       const cmd = exec.name === 'execute_sql' && typeof exec.arguments?.sql === 'string' ? exec.arguments.sql : scriptOf(exec)
       if (cmd && !exec.arguments.cwd && !exec.arguments.workdir && !exec.arguments.background) {
-        if (repeatedUnpack) state.evidence.set('unpack',true)
-        if (!linked?.writeOnly) collectEvidence(state.evidence,cmd,output,error,linked)
+        if (repeatedUnpack) { state.candidates.add('unpack'); state.evidence.set('unpack', true) }
+        if (!linked?.writeOnly) collectEvidence(state.evidence, cmd, output, error, state.candidates, linked)
       }
       if (/^(pwsh|bash|shell|exec_command)$/.test(exec.name) && checks.has(cmd) && !exec.arguments.cwd && !exec.arguments.workdir && !exec.arguments.background) state.results.set(cmd, !error)
     },

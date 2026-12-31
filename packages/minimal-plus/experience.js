@@ -25,8 +25,9 @@ const lessons = [
   ...['FineReport','UReport','JasperReports'].map(engine => [engine, reportRequest, '报表', `${engine} 曾完成报表导出，复核模板参数、汇总与分页。`]),
 ]
 
-function developmentEvidence(results, command, output, failed) {
+function developmentEvidence(results, command, output, failed, candidates) {
   function record(key, proven, group = []) {
+    candidates.add(key)
     if (failed || !proven) return
     for (const prior of group) if (prior !== key) results.set(prior, false)
     results.set(key, true)
@@ -63,15 +64,16 @@ function developmentEvidence(results, command, output, failed) {
   }
 }
 
-export function collectEvidence(results, command, output, failed, linked = {}) {
+export function collectEvidence(results, command, output, failed, candidates = new Set(), linked = {}) {
   failed = failed || failedOutput(output)
-  developmentEvidence(results, command, output, failed)
+  developmentEvidence(results, command, output, failed, candidates)
   const wps = /\bkwps\.application/i.test(command) && /ExportAsFixedFormat|SaveAs/i.test(command)
   const wordCom = /\bword\.application\b/i.test(command) && /\bExportAsFixedFormat\b/i.test(command) && /\.pdf\b|\bpdf\b|,\s*17\b/i.test(command)
   const preview = linked.preview || /\b(?:fitz|pymupdf)\.open\s*\(/i.test(command) && /\.get_pixmap\(/.test(command)
   const docx = linked.docx || /\b(?:from|import) docx\b/.test(command) && /\bDocument\(/.test(command)
   const xlsx = linked.xlsx || /\bopenpyxl\b/.test(command) && /\bload_workbook\(/.test(command)
   const pptx = linked.pptx || /\bpptx\b/.test(command) && /\bPresentation\(/.test(command)
+  for (const [key, detected] of Object.entries({wps, wordCom, preview, docx, xlsx, pptx})) if (detected) candidates.add(key)
   if (failed) {
     const missing = /ModuleNotFoundError: No module named ['"](docx|fitz|pymupdf|openpyxl|pptx)['"]/.exec(output)?.[1]
     if (missing) results.set(({fitz:'preview',pymupdf:'preview',openpyxl:'xlsx'})[missing] ?? missing, false)

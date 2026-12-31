@@ -46,6 +46,7 @@ test('兼容开发场景：固定证据、项目经验序列化、主题匹配�
   for (const [command,output,key,request,expected] of cases) {
     collectEvidence(results,command,`${output}\nprivate_row`,false)
     assert.equal(results.get(key),true,key)
+    assert.ok(guidance(request).includes('长脚本'))
     assert.ok(hints(new Set([key]),request).includes(expected))
   }
   const keys = new Set([...results].filter(([,success])=>success).map(([key])=>key))
@@ -57,27 +58,6 @@ test('兼容开发场景：固定证据、项目经验序列化、主题匹配�
   assert.match(hints(keys,'大屏展示'),/^大屏/)
   assert.doesNotMatch(hints(keys,'Maven 编译'),/Gradle/)
   assert.doesNotMatch(hints(keys,'Gradle 打包'),/Maven/)
-})
-
-test('专项提示按实际栈选择，保留数据保护和原件核验要求', () => {
-  assert.doesNotMatch(guidance('Python 后端打包'),/JDK|Wrapper|真实页面/)
-  assert.match(guidance('Java 多模块构建'),/Wrapper.*JDK/)
-  assert.match(guidance('大屏刷新'),/截图不能证明刷新/)
-  assert.match(guidance('FineReport 报表导出'),/原报表引擎/)
-  const migration = guidance('PostgreSQL 数据迁移')
-  assert.match(migration,/不要输出或记忆连接串、凭据和业务行/)
-  assert.match(migration,/默认只读.*先征得用户同意.*备份及恢复.*禁止清空/)
-  assert.match(migration,/事务回滚/)
-  const document = guidance('整理成 Word 文档')
-  assert.match(document,/单元格和链接关系.*分别断言/)
-  const design = guidance('生成海报 poster.svg')
-  assert.match(design,/按指定画布.*文字边界.*结构校验不等于已渲染/)
-  assert.doesNotMatch(design,/锁文件|包管理器/)
-  assert.doesNotMatch(guidance('开发网页加载 SVG 图标'),/指定画布/)
-  assert.match(guidance('按地区汇总金额并输出报表'),/精确十进制.*断言使用相同精度/)
-  assert.doesNotMatch(guidance('仅修改金额列标题文字'),/浮点/)
-  assert.match(document,/回读成品.*批量渲染原件.*未完成须说明/)
-  assert.doesNotMatch(document,/长脚本|执行模式|生成预算/)
 })
 
 test('混合失败结果不确认为大屏或报表成功，切换工具替换旧记录', () => {

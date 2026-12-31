@@ -1,24 +1,57 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { classifyTurn, observeTime, parseEstimate } from '../estimates.js'
+import { createEstimates, parseEstimate } from '../estimates.js'
 
-test('仅当前轮次保留用户任务类别与自愿估时，忽略预算和模式', () => {
-  const clock = {start:0}
-  classifyTurn(clock,'生成 Word')
-  const content = '预计 2–5 分钟｜标准模式｜生成预算 1800 Token'
-  observeTime(clock,{type:'assistant/message',data:{message:{content}}})
-  assert.deepEqual(clock,{start:0,category:'document',estimate:{low:120,high:300}})
+test('预算独立于估时，兼容实际模型的自然计划，忽略输入及历史样本', () => {
+  for (const field of ['约 8,000 Token','约 8k tokens','约 0.8 万 Token','生成预算 ~8000 Token','输出约 8，000 Token','预算：8000 Token']) {
+    const tracker = createEstimates({})
+    const clock = {start:0}
+    tracker.reminder(clock,'开发')
+    const respond = content => tracker.observe(clock,{type:'assistant/message',data:{message:{content}}})
+    respond('上次生成预算 500 Token')
+    respond('预计 2–5 分钟｜输入约 32000 Token｜历史输出 900 Token')
+    assert.equal(clock.generationBudget,undefined)
+    respond(`预计 2–5 分钟｜标准模式｜${field}｜必交项：完成转换`)
+    respond('预算 2000 Token')
+    assert.equal(clock.generationBudget,8000)
+    assert.equal(clock.strategy,'标准')
+  }
 })
 
-test('修订时优先按已用时间加剩余时间计算，不影响初估', () => {
+test('五套表头时间线：只校正交付时间，不再按预算升级或催促', () => {
+  const tracker = createEstimates({})
   const clock = {start:0}
-  const respond = (seconds,content) => observeTime(clock,{type:'assistant/message',time:seconds * 1000,data:{message:{content}}})
+  const step = seconds => tracker.reminder(clock,'',seconds * 1000)
+  const respond = (seconds,content) => tracker.observe(clock,{type:'assistant/message',time:seconds * 1000,data:{message:{content}}})
+  tracker.reminder(clock,'5种风格在同一html文件')
   respond(5,'预计 90–150 秒｜制作 70–120 秒 → 验证交付 20–30 秒')
+  assert.equal(step(5),'')
+  assert.equal(clock.strategy,undefined)
+  assert.equal(step(90),'')
+  assert.equal(step(138),'')
   respond(148,'总时长调整为 3–5 分钟：剩余四套')
-  assert.deepEqual(clock.revised,{low:180,high:300})
+  assert.equal(step(149),'')
+  assert.equal(step(276),'')
+  assert.equal(step(280),'')
+  assert.equal(step(307),'')
   respond(322,'总时长调整为 6–8 分钟：剩余约 5–10 秒仅清理并交付。')
   assert.deepEqual(clock.revised,{low:327,high:332})
+  assert.equal(clock.revisions,2)
   assert.equal(clock.estimate.high,150)
+  assert.equal(clock.adjusted,true)
+})
+
+test('模型决定执行深度，长等待可轻量、短时高风险可深入', () => {
+  for (const [range,mode,request] of [['15–20','轻量','导出数据'],['1–2','深入','生产库迁移'],['2–5','标准','开发功能']]) {
+    const tracker = createEstimates({})
+    const clock = {start:0}
+    tracker.reminder(clock,request)
+    const content = `预计 ${range} 分钟｜${mode}模式｜生成预算 1.2万 Token｜实施和核对`
+    tracker.observe(clock,{type:'assistant/message',time:1000,data:{message:{content}}})
+    assert.equal(clock.generationBudget,12000)
+    assert.equal(clock.strategy,mode)
+    assert.equal(tracker.reminder(clock,''),'')
+  }
 })
 
 test('仅识别正文开头的有效估时区间', () => {
@@ -29,12 +62,29 @@ test('仅识别正文开头的有效估时区间', () => {
   }
 })
 
-test('没有用户文本也能准确标记失败和取消，结束事件不会重复结算', () => {
-  for (const [reason,outcome] of [['error','执行失败'],['cancelled','已停止'],['completed',undefined]]) {
-    const clock = {start:0}
-    observeTime(clock,{type:'turn/end',time:1000,data:{reason:{kind:reason}}})
-    observeTime(clock,{type:'turn/end',time:2000,data:{error:true}})
-    assert.equal(clock.end,1000)
-    assert.equal(clock.outcome,outcome)
+test('历史仅保存分类数字，排除取消与重复事件，重载后按类别校准', async () => {
+  const saved = new Map()
+  let dispose
+  const ctx = {
+    get: () => ({open:async () => ({table:() => ({entries:() => saved.entries(), put:(key,rows) => saved.set(key,rows)})})}),
+    effect: register => { dispose = register() },
   }
+  const tracker = createEstimates(ctx)
+  for (const seconds of [10,20,100,200]) {
+    const clock = {start:0}
+    tracker.reminder(clock,'生成 Word')
+    tracker.observe(clock,{type:'assistant/message',data:{message:{content:'预计 10–20 秒'}}})
+    clock.end = seconds * 1000
+    tracker.observe(clock,{type:'turn/end',data:{cancelled:seconds === 200}})
+    tracker.observe(clock,{type:'turn/end'})
+  }
+  await dispose()
+  assert.deepEqual(saved.get('document'), [[10,20,10],[10,20,20],[10,20,100]])
+  const restored = createEstimates(ctx)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(restored.reminder({},'开发'), '')
+  const clock = {}
+  assert.match(restored.reminder(clock,'生成 Word'), /中位数 20 秒，估时命中 2\/3/)
+  assert.equal(restored.reminder(clock,'生成 Word'), '')
+  await dispose()
 })

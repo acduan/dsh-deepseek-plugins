@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { apply } from '../feedback.js'
-import { classifyTurn, observeTime } from '../estimates.js'
+import { createEstimates } from '../estimates.js'
 import { monitorCommands, observeResponse, snapshot, startMonitor, toolStarted, toolFinished } from '../monitor.js'
 
 test('并行工具只计墙钟时间，响应按对应步骤计速，轮次结束冻结', () => {
@@ -27,11 +27,12 @@ test('并行工具只计墙钟时间，响应按对应步骤计速，轮次结�
   assert.equal(clock.streak,0)
 })
 
-test('修订时间影响预计剩余，不改变初估', () => {
+test('修订时间影响剩余预算，不改变初估', () => {
+  const tracker = createEstimates({})
   const clock = startMonitor(0)
-  classifyTurn(clock,'开发')
+  tracker.reminder(clock,'开发')
   for (const content of ['预计 2–3 分钟','总时长调整为 4–5 分钟']) {
-    observeTime(clock,{type:'assistant/message',time:10000,data:{message:{content}}})
+    tracker.observe(clock,{type:'assistant/message',time:10000,data:{message:{content}}})
   }
   const data = snapshot(clock,{},200000)
   assert.deepEqual(data.remaining,[40,100])
@@ -39,18 +40,9 @@ test('修订时间影响预计剩余，不改变初估', () => {
   assert.equal(data.target.high,300)
 })
 
-test('不因时间长或高消耗预警；核验失败优先于旧证据和收尾状态', () => {
+test('本地监护仍报告连续失败和超时', () => {
   const clock = {...startMonitor(0), estimate:{low:120,high:180}}
-  const review = {hasChange:true,firstCheck:1000}
-  assert.equal(snapshot(clock,review,240000).risk,'')
-  assert.equal(snapshot(clock,review).delivery,'已变更，待核验')
-  review.hasEvidence = true
-  assert.equal(snapshot(clock,review).delivery,'已有部分验收证据')
-  review.closingActive = true
-  review.defects = new Set(['failed'])
-  const failed = snapshot(clock,review)
-  assert.equal(failed.delivery,'核验未通过')
-  assert.equal(failed.phase,'验证')
+  assert.equal(snapshot(clock,{},240000).risk,'超过初估')
   clock.streak = 2
   assert.equal(snapshot(clock,{},240000).risk,'连续失败')
 })

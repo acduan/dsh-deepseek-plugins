@@ -211,8 +211,7 @@ test('release version, preset title and command summaries stay in sync', () => {
   }
   const summaries = ['zh', 'en'].map(locale => JSON.parse(read(`locale/${locale}.json`)).meta.description)
   for (const summary of [...summaries, read('docs/DETAIL.md'), read('README.md')]) {
-    assert.doesNotMatch(summary,/\/delivery-(?:status|benefit)/)
-    for (const command of ['/init', '/delivery-monitor']) {
+    for (const command of ['/init', '/delivery-monitor', '/delivery-status', '/delivery-benefit']) {
       assert.ok(summary.includes(command), `missing ${command}`)
     }
   }
